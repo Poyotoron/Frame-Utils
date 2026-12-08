@@ -506,6 +506,10 @@ impl AppUi {
         if self.data.preferences.is_empty() {
             ui.add_space(12.0);
             widgets::text(ui, self.text("not_found"), theme::body(), p.muted);
+            if self.data.preferences_path.is_none() {
+                ui.add_space(4.0);
+                widgets::text(ui, self.text("preferences_hint"), theme::caption(), p.muted);
+            }
         }
         let source = self
             .data

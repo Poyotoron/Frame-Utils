@@ -341,15 +341,30 @@ fn screen_data(
     let mut data = ScreenData::default();
     if !mock {
         for (name, resolution) in paths.as_map() {
-            if resolution
-                .resolved
-                .as_ref()
-                .is_none_or(|path| !path.exists())
-            {
+            let missing = match name {
+                "openvr_lib" => openvr_path.is_none(),
+                "vrpreferences" => resolution
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|path| !path.exists()),
+                _ => resolution
+                    .resolved
+                    .as_ref()
+                    .is_none_or(|path| !path.exists()),
+            };
+            if missing {
+                let checked_paths =
+                    if name == "openvr_lib" && resolution.candidates_checked.is_empty() {
+                        fu_openvr::OpenVr::candidate_paths_with_runtimes(
+                            resolution.resolved.as_deref(),
+                            &paths.runtime.candidates_checked,
+                        )
+                    } else {
+                        resolution.candidates_checked.clone()
+                    };
                 data.missing_paths.push(format!(
                     "{name}: not found; checked: {}; override with --{} or FRAME_UTILS_{}",
-                    resolution
-                        .candidates_checked
+                    checked_paths
                         .iter()
                         .map(|path| path.display().to_string())
                         .collect::<Vec<_>>()
@@ -826,6 +841,69 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(data.capabilities.len(), 23);
         assert!(data.capabilities.iter().all(|row| row.1.is_empty()));
+    }
+    #[test]
+    fn screen_data_reports_openvr_only_when_library_was_not_loaded() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = ResolvedPaths::default();
+        paths.runtime.candidates_checked = vec![temp.path().join("runtime")];
+        let system = fu_mock::MockSystem::default();
+
+        let loaded = screen_data(
+            false,
+            &paths,
+            temp.path(),
+            temp.path(),
+            Some(Path::new("libopenvr_api.so")),
+            &system,
+        );
+        assert!(!loaded
+            .missing_paths
+            .iter()
+            .any(|warning| warning.starts_with("openvr_lib:")));
+
+        let missing = screen_data(false, &paths, temp.path(), temp.path(), None, &system);
+        let warning = missing
+            .missing_paths
+            .iter()
+            .find(|warning| warning.starts_with("openvr_lib: not found"))
+            .unwrap();
+        let candidates = fu_openvr::OpenVr::candidate_paths_with_runtimes(
+            None,
+            &paths.runtime.candidates_checked,
+        );
+        let checked = candidates
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(!checked.is_empty());
+        assert!(warning.contains(&format!("checked: {checked};")));
+    }
+    #[test]
+    fn screen_data_reports_only_configured_missing_preferences() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = ResolvedPaths::default();
+        let system = fu_mock::MockSystem::default();
+
+        let unspecified = screen_data(false, &paths, temp.path(), temp.path(), None, &system);
+        assert!(unspecified.preferences_path.is_none());
+        assert!(!unspecified
+            .missing_paths
+            .iter()
+            .any(|warning| warning.starts_with("vrpreferences:")));
+
+        let missing_path = temp.path().join("missing-vrpreferences.json");
+        paths.vrpreferences.resolved = Some(missing_path.clone());
+        let configured = screen_data(false, &paths, temp.path(), temp.path(), None, &system);
+        assert_eq!(
+            configured.preferences_path.as_deref(),
+            Some(missing_path.as_path())
+        );
+        assert!(configured
+            .missing_paths
+            .iter()
+            .any(|warning| warning.starts_with("vrpreferences: not found")));
     }
     #[test]
     fn diagnose_json_has_object_interfaces_and_required_fields() {

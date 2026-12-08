@@ -41,13 +41,18 @@ const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_SCHEDULED_REPAINT: Duration = Duration::from_secs(3600);
 
 trait OverlayRenderer {
-    fn paint(
+    fn step(
         &mut self,
         context: &egui::Context,
         ui: &mut AppUi,
         input: egui::RawInput,
         overlay: &mut dyn OverlayBackend,
     ) -> anyhow::Result<Duration>;
+    fn present(
+        &mut self,
+        context: &egui::Context,
+        overlay: &mut dyn OverlayBackend,
+    ) -> anyhow::Result<()>;
     fn keyboard_closed(&mut self);
 }
 
@@ -159,12 +164,18 @@ fn tick(
         now,
     ) {
         let time = now.saturating_duration_since(state.started).as_secs_f64();
-        let input = frame_input(std::mem::take(&mut state.pending_input), time);
-        let mut delay = renderer.paint(context, ui, input, overlay)?;
+        let batches = split_input_batches(std::mem::take(&mut state.pending_input));
+        let mut delay = Duration::MAX;
+        for batch in batches {
+            delay = delay.min(renderer.step(context, ui, frame_input(batch, time), overlay)?);
+            if ui.exit_requested() {
+                break;
+            }
+        }
         if delay.is_zero() && !ui.exit_requested() {
             // クリックで画面やダイアログが切り替わると、egui はすぐの再描画を求める。
             // 次の入力を待たずにもう 1 回描画し、1 回のクリックで結果を OpenVR に届ける。
-            delay = renderer.paint(context, ui, frame_input(Vec::new(), time), overlay)?;
+            delay = renderer.step(context, ui, frame_input(Vec::new(), time), overlay)?;
         }
         state.last_render = now;
         state.next_repaint = (delay < MAX_SCHEDULED_REPAINT).then(|| now + delay);
@@ -173,6 +184,7 @@ fn tick(
             ui.dashboard_hidden();
             return Ok(true);
         }
+        renderer.present(context, overlay)?;
     }
     Ok(false)
 }
@@ -187,6 +199,8 @@ struct GlHost {
     framebuffer: glow::NativeFramebuffer,
     keyboard_open: bool,
     rgba_fallback: bool,
+    pending_textures: egui::TexturesDelta,
+    last_output: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
 }
 impl GlHost {
     fn create(event_loop: &EventLoop<()>) -> anyhow::Result<Self> {
@@ -279,9 +293,11 @@ impl GlHost {
             framebuffer,
             keyboard_open: false,
             rgba_fallback: false,
+            pending_textures: egui::TexturesDelta::default(),
+            last_output: None,
         })
     }
-    fn paint(
+    fn step(
         &mut self,
         context: &egui::Context,
         ui: &mut AppUi,
@@ -298,7 +314,19 @@ impl GlHost {
         } else if !context.wants_keyboard_input() {
             self.keyboard_open = false;
         }
-        let shapes = context.tessellate(output.shapes, output.pixels_per_point);
+        self.pending_textures.append(output.textures_delta);
+        self.last_output = Some((output.shapes, output.pixels_per_point));
+        Ok(delay)
+    }
+    fn present(
+        &mut self,
+        context: &egui::Context,
+        overlay: &mut dyn OverlayBackend,
+    ) -> anyhow::Result<()> {
+        let Some((shapes, pixels_per_point)) = self.last_output.take() else {
+            return Ok(());
+        };
+        let shapes = context.tessellate(shapes, pixels_per_point);
         // SAFETY: GL コンテキストはカレントであり、FBO とテクスチャは GlHost が保持する。
         unsafe {
             self.gl
@@ -309,13 +337,13 @@ impl GlHost {
         }
         self.painter.paint_and_update_textures(
             [SIZE.0, SIZE.1],
-            output.pixels_per_point,
+            pixels_per_point,
             &shapes,
-            &output.textures_delta,
+            &std::mem::take(&mut self.pending_textures),
         );
         // SAFETY: GL コンテキストはカレントであり、送信前に描画を完了させる。
         unsafe {
-            self.gl.flush();
+            self.gl.finish();
         }
         if self.rgba_fallback
             || overlay
@@ -354,18 +382,25 @@ impl GlHost {
                 pixels,
             })?;
         }
-        Ok(delay)
+        Ok(())
     }
 }
 impl OverlayRenderer for GlHost {
-    fn paint(
+    fn step(
         &mut self,
         context: &egui::Context,
         ui: &mut AppUi,
         input: egui::RawInput,
         overlay: &mut dyn OverlayBackend,
     ) -> anyhow::Result<Duration> {
-        GlHost::paint(self, context, ui, input, overlay)
+        GlHost::step(self, context, ui, input, overlay)
+    }
+    fn present(
+        &mut self,
+        context: &egui::Context,
+        overlay: &mut dyn OverlayBackend,
+    ) -> anyhow::Result<()> {
+        GlHost::present(self, context, overlay)
     }
     fn keyboard_closed(&mut self) {
         self.keyboard_open = false;
@@ -387,8 +422,10 @@ pub fn map_events(events: &[OverlayEvent], position: &mut egui::Pos2) -> Vec<egu
     for event in events {
         match event {
             OverlayEvent::MouseMove { x, y } => {
-                *position = egui::pos2(*x, SIZE.1 as f32 - *y);
-                mapped.push(egui::Event::PointerMoved(*position));
+                if let Some(moved_at) = overlay_point_allow_origin(*x, *y) {
+                    *position = moved_at;
+                    mapped.push(egui::Event::PointerMoved(*position));
+                }
             }
             OverlayEvent::ButtonDown { x, y } | OverlayEvent::ButtonUp { x, y } => {
                 // 押した位置が届いていれば、移動イベントを待たずにその位置へポインターを動かしてから押す。
@@ -428,13 +465,33 @@ pub fn map_events(events: &[OverlayEvent], position: &mut egui::Pos2) -> Vec<egu
 /// ボタンのイベントに付いた OpenVR の座標（左下が原点）を egui の座標に直す。
 /// 有限でない値、原点ちょうどの値（座標のないイベント）、画面外の値は使わない。
 fn overlay_point(x: f32, y: f32) -> Option<egui::Pos2> {
-    let (width, height) = (SIZE.0 as f32, SIZE.1 as f32);
-    let valid = x.is_finite()
+    (x != 0.0 || y != 0.0)
+        .then(|| overlay_point_allow_origin(x, y))
+        .flatten()
+}
+
+fn overlay_point_allow_origin(x: f32, y: f32) -> Option<egui::Pos2> {
+    (x.is_finite()
         && y.is_finite()
-        && !(x == 0.0 && y == 0.0)
-        && (0.0..=width).contains(&x)
-        && (0.0..=height).contains(&y);
-    valid.then(|| egui::pos2(x, height - y))
+        && (0.0..=SIZE.0 as f32).contains(&x)
+        && (0.0..=SIZE.1 as f32).contains(&y))
+    .then(|| egui::pos2(x, SIZE.1 as f32 - y))
+}
+
+pub fn split_input_batches(events: Vec<egui::Event>) -> Vec<Vec<egui::Event>> {
+    let mut batches = Vec::new();
+    let mut batch = Vec::new();
+    for event in events {
+        let is_button = matches!(event, egui::Event::PointerButton { .. });
+        batch.push(event);
+        if is_button {
+            batches.push(std::mem::take(&mut batch));
+        }
+    }
+    if !batch.is_empty() || batches.is_empty() {
+        batches.push(batch);
+    }
+    batches
 }
 
 /// 表示中の入力変化と定期更新の時刻から描画要否を決める。
@@ -517,6 +574,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fu_ui::Screen;
     #[derive(Default)]
     struct TestRenderer {
         frames: usize,
@@ -528,22 +586,29 @@ mod tests {
         inputs: Vec<(Option<f64>, usize)>,
     }
     impl OverlayRenderer for TestRenderer {
-        fn paint(
+        fn step(
             &mut self,
             _context: &egui::Context,
             _ui: &mut AppUi,
             input: egui::RawInput,
-            overlay: &mut dyn OverlayBackend,
+            _overlay: &mut dyn OverlayBackend,
         ) -> anyhow::Result<Duration> {
             self.frames += 1;
             self.inputs.push((input.time, input.events.len()));
             self.events.extend(input.events);
+            Ok(self.delays.pop_front().unwrap_or(Duration::MAX))
+        }
+        fn present(
+            &mut self,
+            _context: &egui::Context,
+            overlay: &mut dyn OverlayBackend,
+        ) -> anyhow::Result<()> {
             overlay.submit(OverlayFrame::Rgba {
                 width: 1,
                 height: 1,
                 pixels: vec![0; 4],
             })?;
-            Ok(self.delays.pop_front().unwrap_or(Duration::MAX))
+            Ok(())
         }
         fn keyboard_closed(&mut self) {
             self.keyboard_closes += 1;
@@ -580,7 +645,7 @@ mod tests {
             now
         )
         .unwrap());
-        assert_eq!(renderer.frames, 1);
+        assert_eq!(renderer.frames, 2);
         assert_eq!(state.pointer, egui::pos2(12.0, SIZE.1 as f32 - 24.0));
         assert_eq!(renderer.events.len(), 4);
         assert!(!tick(
@@ -592,7 +657,7 @@ mod tests {
             now + Duration::from_millis(1)
         )
         .unwrap());
-        assert_eq!(renderer.frames, 1);
+        assert_eq!(renderer.frames, 2);
         overlay.visible = false;
         overlay
             .events
@@ -606,7 +671,7 @@ mod tests {
             now + Duration::from_millis(2)
         )
         .unwrap());
-        assert_eq!(renderer.frames, 1);
+        assert_eq!(renderer.frames, 2);
         assert_eq!(state.pending_input.len(), 1);
         overlay.visible = true;
         assert!(!tick(
@@ -618,7 +683,7 @@ mod tests {
             now + Duration::from_millis(3)
         )
         .unwrap());
-        assert_eq!(renderer.frames, 2);
+        assert_eq!(renderer.frames, 3);
         assert_eq!(renderer.events.len(), 5);
         overlay.visible = false;
         overlay.events.push_back(OverlayEvent::Quit);
@@ -637,7 +702,7 @@ mod tests {
     }
     struct ExitClickRenderer;
     impl OverlayRenderer for ExitClickRenderer {
-        fn paint(
+        fn step(
             &mut self,
             _context: &egui::Context,
             ui: &mut AppUi,
@@ -647,6 +712,13 @@ mod tests {
             // 描画中に終了ボタンが押された場合を再現する。
             ui.request_exit();
             Ok(Duration::ZERO)
+        }
+        fn present(
+            &mut self,
+            _context: &egui::Context,
+            _overlay: &mut dyn OverlayBackend,
+        ) -> anyhow::Result<()> {
+            Ok(())
         }
         fn keyboard_closed(&mut self) {}
     }
@@ -715,11 +787,10 @@ mod tests {
         drain_initial_telemetry(&mut ui);
         let mut overlay = fu_mock::MockOverlay::default();
         let mut renderer = TestRenderer::default();
-        // 1 回目の描画はクリックで画面が変わった場合を再現し、すぐの再描画を求める。
-        // 追加の描画はホバー詳細の待ち時間として 80 ms 後の再描画を求める。
+        // 離す入力のパスで即時の再描画を求め、追加パスで 80 ms 後の再描画を予定する。
         renderer
             .delays
-            .extend([Duration::ZERO, Duration::from_millis(80)]);
+            .extend([Duration::MAX, Duration::ZERO, Duration::from_millis(80)]);
         let now = Instant::now();
         let mut state = TickState::new(now);
         overlay.events.extend([
@@ -749,10 +820,10 @@ mod tests {
             &mut state,
             0
         ));
-        // 同じ tick の中で、入力を空にしたもう 1 回の描画が行われる。
-        assert_eq!(renderer.frames, 2);
-        assert_eq!(renderer.inputs[0], (Some(0.0), 3));
-        assert_eq!(renderer.inputs[1], (Some(0.0), 0));
+        assert_eq!(renderer.frames, 3);
+        assert_eq!(renderer.inputs[0], (Some(0.0), 2));
+        assert_eq!(renderer.inputs[1], (Some(0.0), 1));
+        assert_eq!(renderer.inputs[2], (Some(0.0), 0));
         assert_eq!(state.next_repaint, Some(now + Duration::from_millis(80)));
 
         // 予定の時刻より前は、入力がなければ描画しない。
@@ -763,7 +834,7 @@ mod tests {
             &mut state,
             40
         ));
-        assert_eq!(renderer.frames, 2);
+        assert_eq!(renderer.frames, 3);
 
         // 予定の時刻を過ぎたら、入力がなくても描画し、経過時間を渡す。
         assert!(!tick_at(
@@ -773,8 +844,8 @@ mod tests {
             &mut state,
             80
         ));
-        assert_eq!(renderer.frames, 3);
-        let (time, events) = renderer.inputs[2];
+        assert_eq!(renderer.frames, 4);
+        let (time, events) = renderer.inputs[3];
         assert_eq!(events, 0);
         assert!((time.unwrap() - 0.08).abs() < 1e-9);
         // 再描画の要求がなければ予定を消し、次の入力まで描画しない。
@@ -786,7 +857,7 @@ mod tests {
             &mut state,
             120
         ));
-        assert_eq!(renderer.frames, 3);
+        assert_eq!(renderer.frames, 4);
     }
     #[test]
     fn wake_time_follows_scheduled_repaint_only_while_visible() {
@@ -886,5 +957,210 @@ mod tests {
                 ..
             } if *delta == egui::vec2(0.0, 2.0 * 280.0)
         ));
+    }
+    #[test]
+    fn split_input_batches_keep_button_positions_separate() {
+        let pos = egui::pos2(100.0, 200.0);
+        assert_eq!(split_input_batches(Vec::new()), vec![Vec::new()]);
+        let events = vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            },
+            egui::Event::PointerMoved(egui::pos2(500.0, 500.0)),
+        ];
+        let batches = split_input_batches(events.clone());
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![2, 1, 1]
+        );
+        assert_eq!(batches.into_iter().flatten().collect::<Vec<_>>(), events);
+        let button_only = split_input_batches(vec![events[1].clone()]);
+        assert_eq!(button_only.len(), 1);
+        assert_eq!(button_only[0].len(), 1);
+    }
+    #[test]
+    fn mouse_move_rejects_invalid_coordinates_but_accepts_origin() {
+        let start = egui::pos2(40.0, 50.0);
+        for (x, y) in [
+            (-1.0, 20.0),
+            (20.0, -1.0),
+            (SIZE.0 as f32 + 1.0, 20.0),
+            (20.0, SIZE.1 as f32 + 1.0),
+            (f32::NAN, 10.0),
+            (10.0, f32::INFINITY),
+        ] {
+            let mut position = start;
+            assert!(map_events(&[OverlayEvent::MouseMove { x, y }], &mut position).is_empty());
+            assert_eq!(position, start);
+        }
+        let mut position = start;
+        assert_eq!(
+            map_events(&[OverlayEvent::MouseMove { x: 0.0, y: 0.0 }], &mut position),
+            vec![egui::Event::PointerMoved(egui::pos2(0.0, SIZE.1 as f32))]
+        );
+    }
+    #[derive(Default)]
+    struct RealUiRenderer {
+        passes: usize,
+        presents: usize,
+    }
+    impl OverlayRenderer for RealUiRenderer {
+        fn step(
+            &mut self,
+            context: &egui::Context,
+            ui: &mut AppUi,
+            input: egui::RawInput,
+            _overlay: &mut dyn OverlayBackend,
+        ) -> anyhow::Result<Duration> {
+            self.passes += 1;
+            let output = context.run(input, |context| ui.show(context));
+            Ok(repaint_delay(&output))
+        }
+        fn present(
+            &mut self,
+            _context: &egui::Context,
+            _overlay: &mut dyn OverlayBackend,
+        ) -> anyhow::Result<()> {
+            self.presents += 1;
+            Ok(())
+        }
+        fn keyboard_closed(&mut self) {}
+    }
+    fn real_click_fixture() -> (
+        egui::Context,
+        AppUi,
+        fu_mock::MockOverlay,
+        RealUiRenderer,
+        TickState,
+        Instant,
+    ) {
+        let context = egui::Context::default();
+        let ui = exit_test_ui(&context);
+        let overlay = fu_mock::MockOverlay::default();
+        let renderer = RealUiRenderer::default();
+        let now = Instant::now();
+        (context, ui, overlay, renderer, TickState::new(now), now)
+    }
+    fn real_tick(
+        context: &egui::Context,
+        ui: &mut AppUi,
+        overlay: &mut fu_mock::MockOverlay,
+        renderer: &mut RealUiRenderer,
+        state: &mut TickState,
+        at: (Instant, u64),
+        events: impl IntoIterator<Item = OverlayEvent>,
+    ) {
+        overlay.events.extend(events);
+        assert!(!tick(
+            renderer,
+            overlay,
+            context,
+            ui,
+            state,
+            at.0 + Duration::from_millis(at.1)
+        )
+        .unwrap());
+    }
+    #[test]
+    fn same_tick_button_click_survives_trailing_move() {
+        let (context, mut ui, mut overlay, mut renderer, mut state, now) = real_click_fixture();
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 0),
+            [],
+        );
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 10),
+            [
+                OverlayEvent::MouseMove { x: 100.0, y: 808.0 },
+                OverlayEvent::ButtonDown { x: 100.0, y: 808.0 },
+                OverlayEvent::ButtonUp { x: 100.0, y: 808.0 },
+                OverlayEvent::MouseMove { x: 400.0, y: 400.0 },
+            ],
+        );
+        assert_eq!(ui.screen, Screen::SteamVr);
+        assert_eq!(renderer.presents, 2);
+        assert!(renderer.passes >= 4);
+    }
+    #[test]
+    fn next_tick_release_accepts_forty_point_drift() {
+        let (context, mut ui, mut overlay, mut renderer, mut state, now) = real_click_fixture();
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 0),
+            [],
+        );
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 10),
+            [
+                OverlayEvent::ButtonDown { x: 100.0, y: 808.0 },
+                OverlayEvent::MouseMove { x: 140.0, y: 808.0 },
+            ],
+        );
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 30),
+            [OverlayEvent::ButtonUp { x: 140.0, y: 808.0 }],
+        );
+        assert_eq!(ui.screen, Screen::SteamVr);
+    }
+    #[test]
+    fn invalid_move_between_buttons_does_not_cancel_click() {
+        let (context, mut ui, mut overlay, mut renderer, mut state, now) = real_click_fixture();
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 0),
+            [],
+        );
+        real_tick(
+            &context,
+            &mut ui,
+            &mut overlay,
+            &mut renderer,
+            &mut state,
+            (now, 10),
+            [
+                OverlayEvent::ButtonDown { x: 100.0, y: 808.0 },
+                OverlayEvent::MouseMove { x: -1.0, y: 808.0 },
+                OverlayEvent::ButtonUp { x: 100.0, y: 808.0 },
+            ],
+        );
+        assert_eq!(ui.screen, Screen::SteamVr);
     }
 }

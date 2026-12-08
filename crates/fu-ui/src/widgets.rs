@@ -430,6 +430,210 @@ impl HelpContent {
     }
 }
 
+struct HelpText {
+    offset: egui::Pos2,
+    galley: Arc<Galley>,
+    color: Color32,
+}
+
+fn help_line(
+    painter: &egui::Painter,
+    lines: &mut Vec<HelpText>,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    offset: egui::Pos2,
+    width: f32,
+) -> f32 {
+    let galley = painter.layout(text.to_owned(), font, color, width.max(1.0));
+    let height = galley.size().y;
+    lines.push(HelpText {
+        offset,
+        galley,
+        color,
+    });
+    height
+}
+
+/// 当たり判定を登録せずに解説カードを描画し、クリックとホバーを下の操作部品へ通す。
+pub fn paint_help_card(
+    ctx: &egui::Context,
+    p: &ThemePalette,
+    anchor: Rect,
+    content: &HelpContent,
+) -> Rect {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        Id::new("help-hover-card"),
+    ));
+    let screen = ctx.screen_rect().shrink(16.0);
+    let width = 480.0_f32.min((ctx.screen_rect().width() - 32.0).max(0.0));
+    let inner = (width - 32.0).max(1.0);
+    let mut lines = Vec::new();
+    let mut stripes = Vec::new();
+    let mut divider = None;
+    let mut y = 16.0;
+    y += help_line(
+        &painter,
+        &mut lines,
+        &content.title,
+        theme::body(),
+        p.body,
+        egui::pos2(16.0, y),
+        inner,
+    );
+    y += 4.0;
+    y += help_line(
+        &painter,
+        &mut lines,
+        &content.key,
+        theme::mono_small(),
+        p.muted,
+        egui::pos2(16.0, y),
+        inner,
+    );
+    if let Some(summary) = &content.summary {
+        y += 10.0;
+        y += help_line(
+            &painter,
+            &mut lines,
+            summary,
+            theme::body(),
+            p.body,
+            egui::pos2(16.0, y),
+            inner,
+        );
+    }
+    let has_guidance =
+        content.higher.is_some() || content.lower.is_some() || content.caution.is_some();
+    if has_guidance || !content.metadata.is_empty() {
+        y += 12.0;
+        divider = Some(y);
+        y += 13.0;
+    }
+    for (block, stripe_color) in [
+        (&content.higher, p.crimson_tint),
+        (&content.lower, p.muted),
+        (&content.caution, p.warning),
+    ] {
+        if let Some((label, body)) = block {
+            let top = y;
+            let text_width = (inner - 14.0).max(1.0);
+            y += help_line(
+                &painter,
+                &mut lines,
+                label,
+                theme::caption(),
+                p.muted,
+                egui::pos2(30.0, y),
+                text_width,
+            );
+            y += 4.0;
+            y += help_line(
+                &painter,
+                &mut lines,
+                body,
+                theme::body(),
+                p.body,
+                egui::pos2(30.0, y),
+                text_width,
+            );
+            stripes.push((top, y, stripe_color));
+            y += 10.0;
+        }
+    }
+    if !content.metadata.is_empty() {
+        let label_width = (inner * 0.34).max(1.0);
+        let value_x = 16.0 + label_width + 16.0;
+        let value_width = (inner - label_width - 16.0).max(1.0);
+        for (label, value) in &content.metadata {
+            let label_height = help_line(
+                &painter,
+                &mut lines,
+                label,
+                theme::caption(),
+                p.muted,
+                egui::pos2(16.0, y),
+                label_width,
+            );
+            let value_height = help_line(
+                &painter,
+                &mut lines,
+                value,
+                theme::mono_small(),
+                p.body,
+                egui::pos2(value_x, y),
+                value_width,
+            );
+            y += label_height.max(value_height) + 6.0;
+        }
+    }
+    if let Some(note) = &content.note {
+        y += 4.0;
+        y += help_line(
+            &painter,
+            &mut lines,
+            note,
+            theme::caption(),
+            p.muted,
+            egui::pos2(16.0, y),
+            inner,
+        );
+    }
+    let height = y + 16.0;
+    let left = anchor
+        .left()
+        .clamp(screen.left(), (screen.right() - width).max(screen.left()));
+    let below = anchor.bottom() + 6.0;
+    let above = anchor.top() - 6.0 - height;
+    let top = if below + height <= screen.bottom() {
+        below
+    } else if above >= screen.top() {
+        above
+    } else {
+        below.clamp(screen.top(), (screen.bottom() - height).max(screen.top()))
+    };
+    let rect = Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height));
+    painter.add(
+        ctx.style()
+            .visuals
+            .popup_shadow
+            .as_shape(rect, CornerRadius::same(6)),
+    );
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        p.elevated,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
+    if let Some(divider_y) = divider {
+        painter.hline(
+            (left + 16.0)..=(rect.right() - 16.0),
+            top + divider_y,
+            Stroke::new(1.0, p.border),
+        );
+    }
+    for (stripe_top, stripe_bottom, color) in stripes {
+        painter.rect_filled(
+            Rect::from_min_max(
+                egui::pos2(left + 16.0, top + stripe_top),
+                egui::pos2(left + 18.0, top + stripe_bottom),
+            ),
+            0.0,
+            color,
+        );
+    }
+    for line in lines {
+        painter.galley(
+            egui::pos2(left + line.offset.x, top + line.offset.y),
+            line.galley,
+            line.color,
+        );
+    }
+    rect
+}
+
 /// 解説を描く。`with_title` が偽のときは表示名とキーを省く（編集ダイアログ用）。
 pub fn help_body(ui: &mut Ui, p: &ThemePalette, content: &HelpContent, with_title: bool) {
     ui.spacing_mut().item_spacing.y = 10.0;
@@ -595,6 +799,7 @@ pub fn code_box(ui: &mut Ui, p: &ThemePalette, id_salt: &str, body: &str, max_he
             ui.set_width(ui.available_width());
             egui::ScrollArea::both()
                 .id_salt(id_salt)
+                .drag_to_scroll(false)
                 .max_height(max_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {

@@ -348,6 +348,10 @@ pub struct AppUi {
     dashboard_visible: bool,
     exit_requested: bool,
     catalog: Catalog,
+    hover_target: Option<(egui::Id, f64)>,
+    hover_last_shown: f64,
+    pending_hover_card: Option<(egui::Id, egui::Rect, HelpContent)>,
+    active_hover_card: Option<(egui::Id, egui::Rect)>,
 }
 impl AppUi {
     pub fn new(
@@ -429,7 +433,67 @@ impl AppUi {
             dashboard_visible: true,
             exit_requested: false,
             catalog: Catalog::default(),
+            hover_target: None,
+            hover_last_shown: f64::NEG_INFINITY,
+            pending_hover_card: None,
+            active_hover_card: None,
         }
+    }
+    pub(crate) fn modal_open(&self) -> bool {
+        self.selected.is_some()
+            || self.selected_preference.is_some()
+            || self.pending_undo.is_some()
+            || self.pending_restore.is_some()
+            || self.pending_reset.is_some()
+            || self.capability_editor.is_some()
+            || self.pending_capability.is_some()
+            || self.pending_preset.is_some()
+            || self.active_preset.is_some()
+            || self.pending_preference.is_some()
+            || self.pending.is_some()
+    }
+    pub(crate) fn queue_help_card(&mut self, id: egui::Id, anchor: egui::Rect, help: HelpContent) {
+        self.pending_hover_card = Some((id, anchor, help));
+    }
+    pub(crate) fn flush_help_card(&mut self, ctx: &egui::Context) {
+        if self.modal_open() {
+            self.hover_target = None;
+            self.pending_hover_card = None;
+            return;
+        }
+        let Some((id, anchor, help)) = self.pending_hover_card.take() else {
+            self.hover_target = None;
+            return;
+        };
+        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_click() || !i.pointer.has_pointer())
+        {
+            self.hover_target = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let since = self
+            .hover_target
+            .filter(|(target, _)| *target == id)
+            .map_or(now, |(_, since)| since);
+        self.hover_target = Some((id, since));
+        let style = ctx.style();
+        let (delay, grace) = (
+            style.interaction.tooltip_delay as f64,
+            style.interaction.tooltip_grace_time as f64,
+        );
+        let elapsed = now - since;
+        if elapsed >= delay || now - self.hover_last_shown < grace {
+            let p = self.palette();
+            let rect = widgets::paint_help_card(ctx, &p, anchor, &help);
+            self.hover_last_shown = now;
+            self.active_hover_card = Some((id, rect));
+        } else {
+            ctx.request_repaint_after_secs((delay - elapsed).max(0.01) as f32);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn active_help_card(&self) -> Option<(egui::Id, egui::Rect)> {
+        self.active_hover_card
     }
     /// 終了ボタンが押され、ホストにアプリの終了を求めているかを返す。
     pub fn exit_requested(&self) -> bool {
@@ -2456,14 +2520,23 @@ mod tests {
         hover_at(&ctx, &mut app, &mut time, first.center());
         let response = setting_detail(&ctx, "analogGain").unwrap();
         assert!(response.hovered());
-        assert!(response.is_tooltip_open());
+        assert_eq!(
+            app.active_help_card().map(|(id, _)| id),
+            Some(Id::new(("setting-row", "steamvr", "analogGain")))
+        );
         hover_at(&ctx, &mut app, &mut time, second.center());
         let previous = setting_detail(&ctx, "analogGain").unwrap();
         let current = setting_detail(&ctx, "supersampleScale").unwrap();
         assert!(!previous.hovered());
-        assert!(!previous.is_tooltip_open());
+        assert_ne!(
+            app.active_help_card().map(|(id, _)| id),
+            Some(Id::new(("setting-row", "steamvr", "analogGain")))
+        );
         assert!(current.hovered());
-        assert!(current.is_tooltip_open());
+        assert_eq!(
+            app.active_help_card().map(|(id, _)| id),
+            Some(Id::new(("setting-row", "steamvr", "supersampleScale")))
+        );
 
         // 行のホバー判定は操作の列に重ならず、初期値ボタンは 1 回のクリックで反応する。
         let reset = egui::pos2(
@@ -2475,12 +2548,185 @@ mod tests {
         hover_at(&ctx, &mut app, &mut time, reset);
         let row = setting_detail(&ctx, "supersampleScale").unwrap();
         assert!(!row.hovered());
-        assert!(!row.is_tooltip_open());
+        assert_eq!(
+            app.active_help_card().map(|(id, _)| id),
+            Some(Id::new(("setting-row", "steamvr", "supersampleScale")))
+        );
         single_click(&ctx, &mut app, &mut time, reset);
         assert_eq!(
             app.pending_reset,
             Some(SettingKey::new("steamvr", "supersampleScale"))
         );
+    }
+
+    #[test]
+    fn open_help_card_does_not_block_other_buttons() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            home_schema(),
+            temp.path(),
+        );
+        app.screen = Screen::SteamVr;
+        let mut time = 0.0;
+        for _ in 0..2 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        let first = setting_detail(&ctx, "analogGain").unwrap().rect;
+        let second = setting_detail(&ctx, "supersampleScale").unwrap().rect;
+        overlay_frame(
+            &ctx,
+            &mut app,
+            time,
+            vec![egui::Event::PointerMoved(first.center())],
+        );
+        time += 0.1;
+        overlay_frame(&ctx, &mut app, time, Vec::new());
+        assert!(app.active_help_card().is_some());
+        let edit = egui::pos2(
+            second.right() + 4.0 + widgets::EDIT_W / 2.0,
+            second.center().y,
+        );
+        single_click(&ctx, &mut app, &mut time, edit);
+        assert_eq!(
+            app.selected,
+            Some(SettingKey::new("steamvr", "supersampleScale"))
+        );
+
+        app.selected = None;
+        overlay_frame(
+            &ctx,
+            &mut app,
+            time,
+            vec![egui::Event::PointerMoved(first.center())],
+        );
+        for _ in 0..3 {
+            time += 0.1;
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+        }
+        let card = app.active_help_card().unwrap().1;
+        let button_min = egui::pos2(card.left() + 24.0, card.top() + 24.0);
+        let button_center = button_min + egui::vec2(45.0, 20.0);
+        assert!(card.contains(button_center));
+        let mut clicked = false;
+        let mut button_frame = |events: Vec<egui::Event>, time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                app.show(ctx);
+                egui::Area::new(Id::new("under-help-card"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(button_min)
+                    .show(ctx, |ui| {
+                        clicked |= ui
+                            .add_sized([90.0, 40.0], egui::Button::new("test"))
+                            .clicked();
+                    });
+            });
+        };
+        time += 0.05;
+        button_frame(Vec::new(), time);
+        time += 0.05;
+        button_frame(vec![egui::Event::PointerMoved(button_center)], time);
+        time += 0.05;
+        button_frame(vec![press(button_center, true)], time);
+        time += 0.05;
+        button_frame(vec![press(button_center, false)], time);
+        assert!(clicked);
+    }
+
+    #[test]
+    fn forty_point_pointer_drift_still_clicks() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            home_schema(),
+            temp.path(),
+        );
+        let mut time = 0.0;
+        overlay_frame(&ctx, &mut app, time, Vec::new());
+        let start = nav_center(Screen::SteamVr);
+        let end = start + egui::vec2(40.0, 0.0);
+        for events in [
+            vec![egui::Event::PointerMoved(start)],
+            vec![press(start, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![press(end, false)],
+        ] {
+            time += 0.05;
+            overlay_frame(&ctx, &mut app, time, events);
+        }
+        assert_eq!(app.screen, Screen::SteamVr);
+    }
+
+    #[test]
+    fn theme_switch_keeps_vr_style_in_both_modes() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            Schema::default(),
+            temp.path(),
+        );
+        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Dark] {
+            app.switch_theme(&ctx, mode);
+            let style = ctx.style();
+            assert!(!style.spacing.scroll.floating);
+            assert!(style.spacing.scroll.bar_width >= 16.0);
+            ctx.options(|options| {
+                assert_eq!(options.input_options.max_click_dist, theme::CLICK_SLOP)
+            });
+        }
+    }
+
+    #[test]
+    fn capability_choice_accepts_single_click_with_jitter() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            Schema::default(),
+            temp.path(),
+        );
+        let level = "com.steampowered.SteamOSManager1.GpuPerformanceLevel1.GpuPerformanceLevel";
+        app.attach_system(fixture_system());
+        wait_idle(&mut app);
+        app.open_capability_editor(CapabilityId(level.into()));
+        wait_idle(&mut app);
+        let mut time = 0.0;
+        for _ in 0..8 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        let rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(Id::new(("choice-rect", "alternate"))))
+            .unwrap();
+        let start = egui::pos2(rect.left() + 40.0, rect.center().y);
+        let end = start + egui::vec2(30.0, 0.0);
+        for events in [
+            vec![egui::Event::PointerMoved(start)],
+            vec![press(start, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![press(end, false)],
+        ] {
+            overlay_frame(&ctx, &mut app, time, events);
+            time += 0.05;
+        }
+        assert_eq!(app.capability_edit_value, "alternate");
     }
 
     #[test]

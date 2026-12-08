@@ -227,42 +227,42 @@ pub fn mono_large() -> FontId {
 
 /// 文字、余白、スクロールバー、ホバー詳細の出方を VR 向けに設定する。
 pub fn install_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(12.0, 12.0);
-    style.spacing.button_padding = egui::vec2(20.0, 12.0);
-    style.spacing.interact_size = egui::vec2(HIT, HIT);
-    style.spacing.menu_margin = egui::Margin::same(16);
-    style.spacing.window_margin = egui::Margin::same(24);
-    style.spacing.tooltip_width = 480.0;
-    style.spacing.combo_height = 520.0;
-    style.spacing.icon_width = 22.0;
-    style.spacing.icon_width_inner = 12.0;
-    // スクロールバーは専用の幅を確保し、右端の操作ボタンに重ならないようにする。
-    // つまみは widgets.*.bg_fill で塗り、溝（extreme_bg_color）との差で見分けられるようにする。
-    style.spacing.scroll = egui::style::ScrollStyle {
-        floating: false,
-        bar_width: 18.0,
-        handle_min_length: 56.0,
-        bar_inner_margin: 6.0,
-        bar_outer_margin: 2.0,
-        foreground_color: false,
-        ..egui::style::ScrollStyle::solid()
-    };
-    // VR のポインターは静止しにくいため、動いていてもホバー詳細を出す。
-    // 待ち時間は短くし、ポインターを向けてすぐに詳細が出るようにする。
-    style.interaction.show_tooltips_only_when_still = false;
-    style.interaction.tooltip_delay = 0.08;
-    style.interaction.selectable_labels = false;
-    for (text_style, font) in [
-        (egui::TextStyle::Heading, heading()),
-        (egui::TextStyle::Body, body()),
-        (egui::TextStyle::Button, body()),
-        (egui::TextStyle::Monospace, mono()),
-        (egui::TextStyle::Small, small()),
-    ] {
-        style.text_styles.insert(text_style, font);
-    }
-    ctx.set_style(style);
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(12.0, 12.0);
+        style.spacing.button_padding = egui::vec2(20.0, 12.0);
+        style.spacing.interact_size = egui::vec2(HIT, HIT);
+        style.spacing.menu_margin = egui::Margin::same(16);
+        style.spacing.window_margin = egui::Margin::same(24);
+        style.spacing.tooltip_width = 480.0;
+        style.spacing.combo_height = 520.0;
+        style.spacing.icon_width = 22.0;
+        style.spacing.icon_width_inner = 12.0;
+        // スクロールバーは専用の幅を確保し、右端の操作ボタンに重ならないようにする。
+        // つまみは widgets.*.bg_fill で塗り、溝（extreme_bg_color）との差で見分けられるようにする。
+        style.spacing.scroll = egui::style::ScrollStyle {
+            floating: false,
+            bar_width: 18.0,
+            handle_min_length: 56.0,
+            bar_inner_margin: 6.0,
+            bar_outer_margin: 2.0,
+            foreground_color: false,
+            ..egui::style::ScrollStyle::solid()
+        };
+        // VR のポインターは静止しにくいため、動いていてもホバー詳細を出す。
+        // 待ち時間は短くし、ポインターを向けてすぐに詳細が出るようにする。
+        style.interaction.show_tooltips_only_when_still = false;
+        style.interaction.tooltip_delay = 0.08;
+        style.interaction.selectable_labels = false;
+        for (text_style, font) in [
+            (egui::TextStyle::Heading, heading()),
+            (egui::TextStyle::Body, body()),
+            (egui::TextStyle::Button, body()),
+            (egui::TextStyle::Monospace, mono()),
+            (egui::TextStyle::Small, small()),
+        ] {
+            style.text_styles.insert(text_style, font);
+        }
+    });
     // VR のポインターは押す間にも少し揺れ、トリガーを押している時間も長くなりやすい。
     // 1 回の押下がドラッグや長押しと判定されてクリックを取りこぼさないよう、許容幅を広げる。
     ctx.options_mut(|options| {
@@ -272,7 +272,7 @@ pub fn install_style(ctx: &egui::Context) {
 }
 
 /// クリックとみなす、押してから離すまでのポインターの移動量の上限（ポイント）。
-pub const CLICK_SLOP: f32 = 16.0;
+pub const CLICK_SLOP: f32 = 64.0;
 /// クリックとみなす、押してから離すまでの時間の上限（秒）。
 pub const CLICK_MAX_SECONDS: f64 = 2.0;
 

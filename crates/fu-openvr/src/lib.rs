@@ -613,7 +613,7 @@ impl OverlayBackend for OpenVr {
     fn poll_events(&mut self) -> Vec<OverlayEvent> {
         let mut events = Vec::new();
         if let (Some(handle), Ok(table)) = (self.overlay_handle, self.overlay()) {
-            for _ in 0..64 {
+            for _ in 0..256 {
                 let mut event = VrEvent::default();
                 // SAFETY: イベント出力先は有効で、構造体サイズを正しく渡す。
                 if !unsafe {
@@ -628,7 +628,7 @@ impl OverlayBackend for OpenVr {
         }
         // ダッシュボードのバーから終了したときの Quit などは、オーバーレイではなく IVRSystem 側のキューに届く。
         if let Ok(table) = self.system() {
-            for _ in 0..64 {
+            for _ in 0..256 {
                 let mut event = VrEvent::default();
                 // SAFETY: イベント出力先は有効で、構造体サイズを正しく渡す。
                 if !unsafe {
@@ -686,9 +686,9 @@ fn is_quit_event(event_type: u32) -> bool {
     matches!(event_type, 700 | 701 | 704)
 }
 
-/// `EVRMouseButton` のうち、主ボタン（左 = 1）として扱うものか。値のない 0 も左とみなす。
+/// `EVRMouseButton` の左ボタン（ビット 0）と、値なしの旧形式（0）を主ボタンとして受け付ける。
 fn is_primary_button(button: u32) -> bool {
-    matches!(button, 0 | 1)
+    button == 0 || (button & 1) != 0
 }
 
 /// オーバーレイのイベントキューから届いたイベントをアプリのイベントに変換する。
@@ -901,6 +901,10 @@ mod tests {
         assert_eq!(
             map_overlay_event(&mouse(302, 121.0, 639.0, 1)),
             Some(OverlayEvent::ButtonUp { x: 121.0, y: 639.0 })
+        );
+        assert_eq!(
+            map_overlay_event(&mouse(301, 120.5, 640.0, 1 | 2)),
+            Some(OverlayEvent::ButtonDown { x: 120.5, y: 640.0 })
         );
         // 値のない既定のイベントは左ボタンの原点として扱う。
         assert_eq!(

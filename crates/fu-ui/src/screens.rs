@@ -39,6 +39,8 @@ impl AppUi {
 
     /// 現在の画面と確認ダイアログを描画する。
     pub fn show(&mut self, ctx: &egui::Context) {
+        self.pending_hover_card = None;
+        self.active_hover_card = None;
         self.poll_worker();
         // 別スレッドの結果を受け取るために定期的に描き直す。端末機能の処理中は短い間隔で確かめ、
         // それ以外は動作情報の更新間隔に合わせる。保持の確認の残り時間は各ダイアログが短い間隔を求める。
@@ -58,6 +60,7 @@ impl AppUi {
         self.show_rail(ctx);
         self.show_header(ctx);
         self.show_content(ctx);
+        self.flush_help_card(ctx);
         self.show_modals(ctx);
     }
 
@@ -374,8 +377,7 @@ impl AppUi {
                             &mut self.source_filter,
                             source.clone(),
                             file_name(source),
-                        )
-                        .on_hover_text(source);
+                        );
                     }
                 });
         });
@@ -472,22 +474,18 @@ impl AppUi {
             |ui| {
                 let edit_response = Btn::new(&edit_label).size(EDIT_W, HIT).show(ui, p);
                 action_hovered |= edit_response.hovered();
-                edit = edit_response
-                    .on_hover_ui(|ui| widgets::help_body(ui, p, &help, true))
-                    .clicked();
+                edit = edit_response.clicked();
                 let reset_response = Btn::new(&reset_label)
                     .size(RESET_W, HIT)
                     .tone(Tone::Destructive)
                     .show(ui, p);
                 action_hovered |= reset_response.hovered();
-                reset = reset_response
-                    .on_hover_ui(|ui| widgets::help_body(ui, p, &help, true))
-                    .clicked();
+                reset = reset_response.clicked();
             },
         );
         if let Some(response) = response {
-            if !action_hovered {
-                response.on_hover_ui(|ui| widgets::help_body(ui, p, &help, true));
+            if response.hovered() || action_hovered {
+                self.queue_help_card(id, response.rect, help);
             }
         }
         if edit {
@@ -529,16 +527,13 @@ impl AppUi {
                 |ui, rect| widgets::value_cell(ui, rect, &displayed, p.body),
                 |_| {},
             );
-            if let Some(response) = response {
+            if let Some(response) = response.filter(|response| response.hovered()) {
                 let metadata = vec![
                     (self.text("old_value").to_owned(), displayed.clone()),
                     (self.text("help_source").to_owned(), source.clone()),
                 ];
-                response.on_hover_ui(|ui| {
-                    let help =
-                        self.help_content(&app, &key, title.clone(), key_line.clone(), metadata);
-                    widgets::help_body(ui, p, &help, true);
-                });
+                let help = self.help_content(&app, &key, title, key_line, metadata);
+                self.queue_help_card(id, response.rect, help);
             }
         }
     }
@@ -661,10 +656,11 @@ impl AppUi {
         let help = self.capability_help(name, &displayed);
         let mut edit = false;
         let mut action_hovered = false;
+        let id = Id::new(("capability-row", name));
         let response = widgets::table_row(
             ui,
             p,
-            Id::new(("capability-row", name)),
+            id,
             |ui| row_label(ui, p, &title, &key_line, &tags),
             |ui, rect| {
                 widgets::value_cell(ui, rect, &displayed, if loading { p.muted } else { p.body })
@@ -673,15 +669,13 @@ impl AppUi {
                 if writable {
                     let edit_response = Btn::new(&edit_label).size(EDIT_W, HIT).show(ui, p);
                     action_hovered = edit_response.hovered();
-                    edit = edit_response
-                        .on_hover_ui(|ui| widgets::help_body(ui, p, &help, true))
-                        .clicked();
+                    edit = edit_response.clicked();
                 }
             },
         );
         if let Some(response) = response {
-            if !action_hovered {
-                response.on_hover_ui(|ui| widgets::help_body(ui, p, &help, true));
+            if response.hovered() || action_hovered {
+                self.queue_help_card(id, response.rect, help);
             }
         }
         if edit {
@@ -1269,7 +1263,7 @@ fn list_row(
             .layout(Layout::right_to_left(Align::Center)),
     );
     actions(&mut actions_ui);
-    ui.allocate_rect(row, Sense::hover());
+    ui.advance_cursor_after_rect(row);
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,

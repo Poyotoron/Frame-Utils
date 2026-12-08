@@ -164,6 +164,7 @@ fn countdown(ui: &mut Ui, p: &ThemePalette, deadline: Instant, seconds_label: &s
 fn choice_list(ui: &mut Ui, p: &ThemePalette, options: &[String], value: &mut String) {
     egui::ScrollArea::vertical()
         .id_salt("choices")
+        .drag_to_scroll(false)
         .max_height(320.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
@@ -172,6 +173,10 @@ fn choice_list(ui: &mut Ui, p: &ThemePalette, options: &[String], value: &mut St
                 let width = ui.available_width();
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(width, HIT), Sense::click());
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::new(("choice-rect", option)), rect)
+                });
                 let active = *value == *option;
                 let label = option.clone();
                 response.widget_info(|| {
@@ -226,6 +231,7 @@ fn help_panel(ui: &mut Ui, p: &ThemePalette, help: &widgets::HelpContent) {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical()
                 .id_salt("modal-help")
+                .drag_to_scroll(false)
                 .max_height(280.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| widgets::help_body(ui, p, help, false));
@@ -624,6 +630,7 @@ impl AppUi {
             meta_line(ui, p, &entries_label, &rows.len().to_string());
             egui::ScrollArea::vertical()
                 .id_salt("preset-entries")
+                .drag_to_scroll(false)
                 .max_height(300.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {

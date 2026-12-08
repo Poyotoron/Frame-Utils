@@ -9,4 +9,7 @@
     <p>View and adjust VR display settings and available device controls from a dashboard overlay.</p>
   </description>
   <launchable type="desktop-id">io.github.poyotoron.FrameUtils.desktop</launchable>
+  <releases>
+    <release version="1.0.0" date="2026-12-09"/>
+  </releases>
 </component>

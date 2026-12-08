@@ -36,10 +36,24 @@ pub enum OverlayFrame {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayEvent {
-    MouseMove { x: f32, y: f32 },
-    ButtonDown,
-    ButtonUp,
-    Scroll { x: f32, y: f32 },
+    MouseMove {
+        x: f32,
+        y: f32,
+    },
+    /// 主ボタンの押下。座標は押した位置で、OpenVR のマウス座標（左下が原点）で表す。
+    ButtonDown {
+        x: f32,
+        y: f32,
+    },
+    /// 主ボタンの解放。座標は `ButtonDown` と同じ形式で表す。
+    ButtonUp {
+        x: f32,
+        y: f32,
+    },
+    Scroll {
+        x: f32,
+        y: f32,
+    },
     KeyboardCharInput(String),
     KeyboardDone,
     KeyboardClosed,

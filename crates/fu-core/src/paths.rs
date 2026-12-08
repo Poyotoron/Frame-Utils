@@ -147,7 +147,10 @@ impl ResolvedPaths {
             "deckard_dir",
             cli.deckard_dir.clone(),
             config,
-            vec![PathBuf::from("/usr/share/deckard")],
+            vec![
+                PathBuf::from("/usr/share/deckard"),
+                PathBuf::from("/run/host/usr/share/deckard"),
+            ],
         );
         let mut log_candidates = vec![home.join(".local/share/Steam/logs")];
         log_candidates.extend(vrpath_entries(vrpath.resolved.as_deref(), "log"));
@@ -183,6 +186,10 @@ pub fn project_dirs() -> Option<directories::ProjectDirs> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static DECKARD_ENV_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn cli_precedes_config() {
         let mut config = AppConfig::default();
@@ -203,13 +210,19 @@ mod tests {
     }
     #[test]
     fn environment_precedes_config_and_missing_probes_are_safe() {
+        let _guard = DECKARD_ENV_LOCK.lock().unwrap();
+        let previous = env::var_os("FRAME_UTILS_DECKARD_DIR");
         let mut config = AppConfig::default();
         config
             .paths
             .insert("deckard_dir".into(), "configured".into());
         std::env::set_var("FRAME_UTILS_DECKARD_DIR", "from-env");
         let resolved = ResolvedPaths::resolve(&PathOverrides::default(), &config);
-        std::env::remove_var("FRAME_UTILS_DECKARD_DIR");
+        if let Some(previous) = previous {
+            env::set_var("FRAME_UTILS_DECKARD_DIR", previous);
+        } else {
+            env::remove_var("FRAME_UTILS_DECKARD_DIR");
+        }
         assert_eq!(
             resolved.deckard_dir.resolved,
             Some(PathBuf::from("from-env"))
@@ -223,5 +236,41 @@ mod tests {
             &AppConfig::default(),
         );
         assert!(missing.runtime.resolved.is_none());
+    }
+
+    #[test]
+    fn deckard_probe_checks_host_path_after_primary() {
+        let _guard = DECKARD_ENV_LOCK.lock().unwrap();
+        let previous = env::var_os("FRAME_UTILS_DECKARD_DIR");
+        env::remove_var("FRAME_UTILS_DECKARD_DIR");
+        let resolved = ResolvedPaths::resolve(&PathOverrides::default(), &AppConfig::default());
+        if let Some(previous) = previous {
+            env::set_var("FRAME_UTILS_DECKARD_DIR", previous);
+        }
+
+        assert_eq!(resolved.deckard_dir.source, "probe");
+        assert_eq!(
+            resolved.deckard_dir.candidates_checked,
+            vec![
+                PathBuf::from("/usr/share/deckard"),
+                PathBuf::from("/run/host/usr/share/deckard"),
+            ]
+        );
+    }
+
+    #[test]
+    fn candidate_uses_existing_fallback() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing_primary = temp.path().join("missing-primary");
+        let existing_fallback = temp.path().join("existing-fallback");
+        std::fs::create_dir(&existing_fallback).unwrap();
+
+        let resolved = candidate(
+            None,
+            "probe",
+            vec![missing_primary, existing_fallback.clone()],
+        );
+
+        assert_eq!(resolved.resolved, Some(existing_fallback));
     }
 }

@@ -4,7 +4,7 @@ use crate::{
     capability_short_id, capability_title, setting_input_text,
     theme::{self, ThemeMode, ThemePalette, HIT, RADIUS},
     widgets::{self, Btn, Tone, EDIT_W, RESET_W},
-    AppUi, Screen,
+    AppUi, Screen, HOME_PERFORMANCE_IDS, HOME_VISUAL_KEYS,
 };
 use egui::{Align, Color32, Id, Layout, Rect, Sense, Stroke, StrokeKind, Ui};
 use fu_core::{
@@ -27,6 +27,10 @@ const CONTENT_PAD_LEFT: i8 = 24;
 const CONTENT_PAD_RIGHT: i8 = 12;
 const BRAND_H: f32 = 84.0;
 const NAV_H: f32 = 64.0;
+/// ナビゲーション下部の状態表示のうち、常に出る部分（余白、書き込み先、区切り線）の高さ。
+const STATUS_FOOTER_H: f32 = 20.0 + 52.0 + 8.0 + 1.0;
+/// 高度なモードや安全解除を示す行 1 つ分の高さ。
+const STATUS_FLAG_H: f32 = 32.0;
 
 impl AppUi {
     pub(crate) fn palette(&self) -> ThemePalette {
@@ -36,7 +40,13 @@ impl AppUi {
     /// 現在の画面と確認ダイアログを描画する。
     pub fn show(&mut self, ctx: &egui::Context) {
         self.poll_worker();
-        ctx.request_repaint_after(Duration::from_millis(100));
+        // 別スレッドの結果を受け取るために定期的に描き直す。端末機能の処理中は短い間隔で確かめ、
+        // それ以外は動作情報の更新間隔に合わせる。保持の確認の残り時間は各ダイアログが短い間隔を求める。
+        ctx.request_repaint_after(if self.system_busy() {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_millis(500)
+        });
         if self
             .pending
             .as_ref()
@@ -61,12 +71,28 @@ impl AppUi {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 brand(ui, &p, self.text("title"));
                 ui.add_space(12.0);
-                for screen in Screen::ALL {
-                    let label = self.text(screen.key()).to_owned();
-                    if nav_item(ui, &p, &label, self.screen == screen).clicked() {
-                        self.screen = screen;
-                    }
-                }
+                // 下部の状態表示の高さを先に除き、残りに画面の一覧を置く。入りきらないときはスクロールする。
+                let flags = [self.flags.safety_unlock.0, self.flags.advanced_mode.0]
+                    .into_iter()
+                    .filter(|flag| *flag)
+                    .count();
+                let footer = STATUS_FOOTER_H + STATUS_FLAG_H * flags as f32;
+                let list_height = (ui.available_height() - footer).max(NAV_H);
+                egui::ScrollArea::vertical()
+                    .id_salt("navigation-items")
+                    .max_height(list_height)
+                    .auto_shrink([false, false])
+                    // ポインターの揺れでドラッグと判定され、クリックを取りこぼさないようにする。
+                    .drag_to_scroll(false)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        for screen in Screen::ALL {
+                            let label = self.text(screen.key()).to_owned();
+                            if nav_item(ui, &p, &label, self.screen == screen).clicked() {
+                                self.screen = screen;
+                            }
+                        }
+                    });
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(20.0);
                     if self.flags.safety_unlock.0 {
@@ -210,6 +236,7 @@ impl AppUi {
                     ui.add_space(4.0);
                 }
                 match self.screen {
+                    Screen::Home => self.home_screen(ui, &p),
                     Screen::SteamVr => self.settings_screen(ui, &p, false),
                     Screen::Preferences => self.settings_screen(ui, &p, true),
                     Screen::Hardware => self.hardware_screen(ui, &p),
@@ -220,6 +247,86 @@ impl AppUi {
                     Screen::AppSettings => self.app_settings_screen(ui, &p),
                 }
             });
+    }
+
+    /// よく使う設定を集めたトップページ。行の描画、ホバー詳細、編集ダイアログ、安全確認、
+    /// 変更の記録は SteamVR 設定とハードウェアの画面と同じものを使う。
+    fn home_screen(&mut self, ui: &mut Ui, p: &ThemePalette) {
+        let visual: Vec<usize> = HOME_VISUAL_KEYS
+            .iter()
+            .filter_map(|key| {
+                self.schema
+                    .entries
+                    .iter()
+                    .position(|entry| entry.key.section == "steamvr" && entry.key.key == *key)
+            })
+            .collect();
+        let performance: Vec<(String, String, bool)> = HOME_PERFORMANCE_IDS
+            .iter()
+            .filter_map(|id| {
+                self.data
+                    .capabilities
+                    .iter()
+                    .find(|row| row.0 == *id)
+                    .cloned()
+            })
+            .collect();
+        let mut open = None;
+        egui::ScrollArea::vertical()
+            .id_salt("home")
+            .auto_shrink([false, false])
+            .drag_to_scroll(false)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if self.home_section_header(ui, p, "home_visual", "home_open_steamvr") {
+                    open = Some(Screen::SteamVr);
+                }
+                widgets::hairline(ui, p);
+                if visual.is_empty() {
+                    ui.add_space(12.0);
+                    widgets::text(ui, self.text("not_found"), theme::body(), p.muted);
+                }
+                for index in visual {
+                    self.setting_row(ui, p, index);
+                }
+                if !performance.is_empty() {
+                    ui.add_space(28.0);
+                    if self.home_section_header(ui, p, "home_performance", "home_open_hardware") {
+                        open = Some(Screen::Hardware);
+                    }
+                    widgets::hairline(ui, p);
+                    for (name, value, writable) in &performance {
+                        self.capability_row(ui, p, name, value, *writable);
+                    }
+                }
+                ui.add_space(24.0);
+            });
+        if let Some(screen) = open {
+            self.screen = screen;
+        }
+    }
+
+    /// トップページの区分の見出し。右端に、元の画面へ移るボタンを置く。押されたら真を返す。
+    fn home_section_header(&self, ui: &mut Ui, p: &ThemePalette, title: &str, link: &str) -> bool {
+        let title = self.text(title).to_owned();
+        let link = self.text(link).to_owned();
+        let mut clicked = false;
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, HIT),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                clicked = Btn::new(&link).show(ui, p).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let galley =
+                        widgets::elided(ui, &title, theme::title(), p.body, ui.available_width());
+                    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                    ui.painter().galley(rect.min, galley, p.body);
+                });
+            },
+        );
+        ui.add_space(8.0);
+        clicked
     }
 
     /// 検索、絞り込み、定義元の選択を 1 行に並べる。
@@ -309,6 +416,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt(("settings", per_app))
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if indices.is_empty() && !per_app {
@@ -505,6 +613,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt("hardware")
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for writable in [true, false] {
@@ -593,6 +702,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt("telemetry")
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if self.data.telemetry.is_empty() {
@@ -611,6 +721,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt("system")
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 widgets::hairline(ui, p);
@@ -678,6 +789,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt("presets")
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 widgets::hairline(ui, p);
@@ -741,6 +853,7 @@ impl AppUi {
                     .id_salt("preset-selection")
                     .max_height(320.0)
                     .auto_shrink([false, true])
+                    .drag_to_scroll(false)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for entry in &self.schema.entries {
@@ -851,6 +964,7 @@ impl AppUi {
         egui::ScrollArea::vertical()
             .id_salt("backups")
             .auto_shrink([false, false])
+            .drag_to_scroll(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 widgets::hairline(ui, p);
@@ -987,7 +1101,9 @@ fn brand(ui: &mut Ui, p: &ThemePalette, title: &str) {
 
 /// ナビゲーションの 1 項目。選択中は左端にクリムゾンの線を引く。
 fn nav_item(ui: &mut Ui, p: &ThemePalette, label: &str, active: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(RAIL_W, NAV_H), Sense::click());
+    // スクロールバーが出たときに幅がはみ出さないよう、残りの幅に合わせる。
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, NAV_H), Sense::click());
     let label_owned = label.to_owned();
     response.widget_info(|| {
         egui::WidgetInfo::selected(

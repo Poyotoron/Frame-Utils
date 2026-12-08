@@ -45,6 +45,14 @@ pub struct ThemePalette {
     pub error: Color32,
     pub destructive: Color32,
     pub backdrop: Color32,
+    /// スクロールバーの溝。
+    pub scroll_track: Color32,
+    /// スクロールバーのつまみ。溝とのコントラスト比を 3:1 以上にする。
+    pub scroll_handle: Color32,
+    /// ポインターを重ねたときのつまみ。
+    pub scroll_handle_hover: Color32,
+    /// ポインターを重ねた部品の文字色。`scroll_handle_hover` の上でも 4.5:1 以上で読める色にする。
+    pub hover_text: Color32,
 }
 impl ThemePalette {
     /// ダークテーマとライトテーマそれぞれの配色を返す。
@@ -67,6 +75,10 @@ impl ThemePalette {
                 error: Color32::from_rgb(0xFF, 0x6B, 0x81),
                 destructive: Color32::from_rgb(0xB8, 0x4A, 0x12),
                 backdrop: Color32::from_black_alpha(150),
+                scroll_track: Color32::from_rgb(0x16, 0x1A, 0x24),
+                scroll_handle: Color32::from_rgb(0x62, 0x6B, 0x83),
+                scroll_handle_hover: Color32::from_rgb(0x69, 0x73, 0x89),
+                hover_text: Color32::WHITE,
             },
             ThemeMode::Light => Self {
                 background: Color32::from_rgb(0xF5, 0xF6, 0xF8),
@@ -85,6 +97,10 @@ impl ThemePalette {
                 error: Color32::from_rgb(0xB0, 0x00, 0x20),
                 destructive: Color32::from_rgb(0x9A, 0x34, 0x12),
                 backdrop: Color32::from_black_alpha(90),
+                scroll_track: Color32::from_rgb(0xE4, 0xE8, 0xF0),
+                scroll_handle: Color32::from_rgb(0x78, 0x82, 0x9A),
+                scroll_handle_hover: Color32::from_rgb(0x6F, 0x78, 0x8B),
+                hover_text: Color32::BLACK,
             },
         }
     }
@@ -117,7 +133,8 @@ impl ThemePalette {
         };
         visuals.popup_shadow = shadow;
         visuals.window_shadow = shadow;
-        visuals.extreme_bg_color = self.background;
+        // スクロールバーの溝の色。画面の地と見分けられるよう、少しだけ明度を変える。
+        visuals.extreme_bg_color = self.scroll_track;
         visuals.faint_bg_color = self.panel;
         visuals.code_bg_color = self.panel;
         visuals.override_text_color = None;
@@ -128,9 +145,12 @@ impl ThemePalette {
         visuals.selection.bg_fill = self.accent;
         visuals.selection.stroke = Stroke::new(1.0, self.accent_text);
         let widgets = &mut visuals.widgets;
-        for (state, fill, stroke, text) in [
+        // weak_bg_fill はボタンなどの面、bg_fill はスクロールバーのつまみに使われる。
+        // つまみは溝との差を、文字は面との差をそれぞれ確保するため、2 つを分けて指定する。
+        for (state, weak_fill, fill, stroke, text) in [
             (
                 &mut widgets.noninteractive,
+                self.panel,
                 self.panel,
                 self.border,
                 self.body,
@@ -138,20 +158,34 @@ impl ThemePalette {
             (
                 &mut widgets.inactive,
                 self.panel,
+                self.scroll_handle,
                 self.border_strong,
                 self.body,
             ),
-            (&mut widgets.hovered, self.hover, self.muted, self.body),
+            (
+                &mut widgets.hovered,
+                self.hover,
+                self.scroll_handle_hover,
+                self.muted,
+                self.hover_text,
+            ),
             (
                 &mut widgets.active,
                 self.accent,
                 self.accent,
+                self.accent,
                 self.accent_text,
             ),
-            (&mut widgets.open, self.hover, self.border_strong, self.body),
+            (
+                &mut widgets.open,
+                self.hover,
+                self.hover,
+                self.border_strong,
+                self.body,
+            ),
         ] {
             state.bg_fill = fill;
-            state.weak_bg_fill = fill;
+            state.weak_bg_fill = weak_fill;
             state.bg_stroke = Stroke::new(1.0, stroke);
             state.fg_stroke = Stroke::new(1.0, text);
             state.corner_radius = radius;
@@ -204,17 +238,20 @@ pub fn install_style(ctx: &egui::Context) {
     style.spacing.icon_width = 22.0;
     style.spacing.icon_width_inner = 12.0;
     // スクロールバーは専用の幅を確保し、右端の操作ボタンに重ならないようにする。
+    // つまみは widgets.*.bg_fill で塗り、溝（extreme_bg_color）との差で見分けられるようにする。
     style.spacing.scroll = egui::style::ScrollStyle {
         floating: false,
-        bar_width: 16.0,
-        handle_min_length: 48.0,
-        bar_inner_margin: 4.0,
-        bar_outer_margin: 0.0,
+        bar_width: 18.0,
+        handle_min_length: 56.0,
+        bar_inner_margin: 6.0,
+        bar_outer_margin: 2.0,
+        foreground_color: false,
         ..egui::style::ScrollStyle::solid()
     };
     // VR のポインターは静止しにくいため、動いていてもホバー詳細を出す。
+    // 待ち時間は短くし、ポインターを向けてすぐに詳細が出るようにする。
     style.interaction.show_tooltips_only_when_still = false;
-    style.interaction.tooltip_delay = 0.3;
+    style.interaction.tooltip_delay = 0.08;
     style.interaction.selectable_labels = false;
     for (text_style, font) in [
         (egui::TextStyle::Heading, heading()),
@@ -226,7 +263,18 @@ pub fn install_style(ctx: &egui::Context) {
         style.text_styles.insert(text_style, font);
     }
     ctx.set_style(style);
+    // VR のポインターは押す間にも少し揺れ、トリガーを押している時間も長くなりやすい。
+    // 1 回の押下がドラッグや長押しと判定されてクリックを取りこぼさないよう、許容幅を広げる。
+    ctx.options_mut(|options| {
+        options.input_options.max_click_dist = CLICK_SLOP;
+        options.input_options.max_click_duration = CLICK_MAX_SECONDS;
+    });
 }
+
+/// クリックとみなす、押してから離すまでのポインターの移動量の上限（ポイント）。
+pub const CLICK_SLOP: f32 = 16.0;
+/// クリックとみなす、押してから離すまでの時間の上限（秒）。
+pub const CLICK_MAX_SECONDS: f64 = 2.0;
 
 /// 本文は M PLUS 1p、キーと数値は等幅の Hack（日本語は M PLUS 1p で補う）で表示する。
 pub fn register_font(ctx: &egui::Context) {

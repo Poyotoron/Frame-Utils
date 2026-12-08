@@ -6,7 +6,7 @@
 
 ## 主な機能
 
-- **VR ダッシュボードオーバーレイとデスクトップフォールバック**: `egui` で描画した画面を OpenVR ダッシュボードオーバーレイ（`poyo.frameutils`）として表示し、OpenVR や OpenGL が利用できない環境では `eframe`（`glow`）の通常ウィンドウへ自動で切り替わります。
+- **VR ダッシュボードオーバーレイとデスクトップフォールバック**: `egui` で描画した画面を OpenVR ダッシュボードオーバーレイ（`poyo.frameutils`）として表示し、起動時は明るさや解像度倍率・端末パフォーマンスなどの代表的な項目を集約した **トップページ（Home）** が開きます。OpenVR や OpenGL が利用できない環境では `eframe`（`glow`）の通常ウィンドウへ自動で切り替わります。
 - **SteamVR 設定の管理**:
   - SteamVR ランタイムおよびドライバ（`driver_cv` や `frame_hmd/resources/frame_hmd_additional.vrsettings` 等）の既定値・上書き設定を走査して設定キーを動的に読み込み、調整済みメタデータと組み合わせて表示します。
   - OpenVR 接続中は `IVRSettings`（`Sync`）のみで反映して `steamvr.vrsettings` を直接上書きせず、未接続時は原子的書き込みと自動バックアップでファイルを更新します。
@@ -89,9 +89,11 @@ cargo check --workspace --all-targets --target aarch64-unknown-linux-gnu
 cargo clippy --workspace --all-targets --target aarch64-unknown-linux-gnu -- -D warnings
 ```
 
-### Steam Frame 実機での確認
+### Flatpak 配布と Steam Frame 実機での確認
 
-ARM64 バイナリ（`aarch64-unknown-linux-gnu`）の転送、`diagnose --json` の実行、マニフェスト登録、VR 内での動作確認手順は [docs/device-verification.md](docs/device-verification.md) を参照してください。
+単一ファイル形式の `.flatpak` パッケージ（`io.github.poyotoron.FrameUtils`）は、`flatpak install --user poyo-frame-utils-<version>-aarch64.flatpak` でインストールできます（バイナリから作成する場合は `packaging/flatpak/build-bundle.sh` を使用します）。
+
+Flatpak での導入手順、単体 ARM64 バイナリ（`aarch64-unknown-linux-gnu`）の転送、`diagnose --json` の実行、マニフェスト登録、VR 内での動作確認手順は [docs/install.md](docs/install.md) および [docs/device-verification.md](docs/device-verification.md) を参照してください。
 
 ## ライセンス
 

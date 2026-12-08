@@ -504,7 +504,7 @@ pub fn table_row(
     if let Some(height) = ui.ctx().data(|data| data.get_temp::<f32>(height_id)) {
         let rect = Rect::from_min_size(top, egui::vec2(width, height));
         if !ui.is_rect_visible(rect) {
-            ui.allocate_rect(rect, Sense::hover());
+            ui.advance_cursor_after_rect(rect);
             return None;
         }
     }
@@ -546,8 +546,12 @@ pub fn table_row(
     );
     actions_ui.spacing_mut().item_spacing.x = ACTION_W - EDIT_W - RESET_W;
     actions(&mut actions_ui);
-    ui.allocate_rect(row, Sense::hover());
-    let response = ui.interact(row, id.with("detail"), Sense::hover());
+    // ホバー詳細の判定は見出しと値の列だけに置く。操作の列に重ねると、後から登録した判定が
+    // 編集ボタンや初期値ボタンの上に乗り、ボタンを指していても行のホバー詳細が出てしまう。
+    let info_rect = Rect::from_min_max(row.min, egui::pos2(actions_left - 4.0, row.max.y));
+    let response = ui.interact(info_rect, id.with("detail"), Sense::hover());
+    // 行全体には判定を作らず、カーソルだけを行の下へ進める。
+    ui.advance_cursor_after_rect(row);
     if ui.rect_contains_pointer(row) {
         ui.painter().set(
             wash,

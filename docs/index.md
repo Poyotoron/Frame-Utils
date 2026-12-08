@@ -9,10 +9,11 @@ Poyo's Frame Utils は、Steam Frame（SteamOS ARM64）向けの設定アプリ�
 
 ## 画面一覧
 
-左側のナビゲーションで、次の 8 つの画面を切り替えます。
+左側のナビゲーションで、次の 9 つの画面を切り替えます。起動時は「トップ」が開きます。
 
 | 画面 | できること | 説明ページ |
 |---|---|---|
+| トップ | 明るさ（`steamvr.analogGain`）、解像度倍率、リフレッシュレート、端末パフォーマンスなど代表的な項目をまとめて変更する | [SteamVR 設定](steamvr-settings.md) / [SteamOS とハードウェア](hardware-settings.md) |
 | SteamVR 設定 | `steamvr.vrsettings` の設定を検索・変更する | [SteamVR 設定](steamvr-settings.md) |
 | アプリ別設定 | `steam.app.<appid>` のアプリ別上書きを変更し、`vrpreferences.json` を閲覧する | [アプリ別設定](per-app-settings.md) |
 | SteamOS とハードウェア | `steamos-manager` の許可された項目を変更する | [SteamOS とハードウェア](hardware-settings.md) |

@@ -37,6 +37,8 @@ const SCROLL_POINTS_PER_UNIT: f32 = 280.0;
 const VISIBLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
 /// 非表示の間は負荷を抑えるため確認の間隔を広げる。
 const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// egui が求める再描画の待ち時間のうち、これ以上のものは「予定なし」とみなす。
+const MAX_SCHEDULED_REPAINT: Duration = Duration::from_secs(3600);
 
 trait OverlayRenderer {
     fn paint(
@@ -45,7 +47,7 @@ trait OverlayRenderer {
         ui: &mut AppUi,
         input: egui::RawInput,
         overlay: &mut dyn OverlayBackend,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<Duration>;
     fn keyboard_closed(&mut self);
 }
 
@@ -54,6 +56,56 @@ struct TickState {
     pending_input: Vec<egui::Event>,
     last_render: Instant,
     last_visible: bool,
+    /// egui に渡す経過時間の起点。
+    started: Instant,
+    /// egui が求めた次の再描画の時刻。ホバー詳細の待ち時間やアニメーションに使う。
+    next_repaint: Option<Instant>,
+}
+impl TickState {
+    fn new(now: Instant) -> Self {
+        Self {
+            pointer: egui::Pos2::ZERO,
+            pending_input: Vec::new(),
+            last_render: now - Duration::from_secs(1),
+            last_visible: false,
+            started: now,
+            next_repaint: None,
+        }
+    }
+}
+
+/// 1 フレーム分の入力を作る。時刻を渡さないと、egui はホバー詳細の待ち時間やクリックの長さを正しく測れない。
+fn frame_input(events: Vec<egui::Event>, time: f64) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(SIZE.0 as f32, SIZE.1 as f32),
+        )),
+        time: Some(time),
+        events,
+        ..Default::default()
+    }
+}
+
+/// egui が求めた再描画までの待ち時間を、各ビューポートの最小値として取り出す。要求がなければ `Duration::MAX` を返す。
+fn repaint_delay(output: &egui::FullOutput) -> Duration {
+    output
+        .viewport_output
+        .values()
+        .map(|viewport| viewport.repaint_delay)
+        .min()
+        .unwrap_or(Duration::MAX)
+}
+
+/// 次にイベントループを起こす時刻。表示中は、egui が求めた再描画の時刻がそれより早ければそちらに合わせる。
+fn next_wake(state: &TickState, now: Instant) -> Instant {
+    if !state.last_visible {
+        return now + HIDDEN_POLL_INTERVAL;
+    }
+    let poll = now + VISIBLE_POLL_INTERVAL;
+    state
+        .next_repaint
+        .map_or(poll, |due| poll.min(due.max(now)))
 }
 
 fn tick(
@@ -94,25 +146,28 @@ fn tick(
     let visibility_changed = visible != state.last_visible;
     state.last_visible = visible;
     let worker_changed = ui.poll_worker();
+    // ホバー詳細の待ち時間などで egui が再描画を求めた時刻を過ぎたら、入力がなくても描画する。
+    let scheduled_due = state.next_repaint.is_some_and(|due| now >= due);
     if should_render(
         visible,
         !state.pending_input.is_empty()
             || !events.is_empty()
             || visibility_changed
-            || worker_changed,
+            || worker_changed
+            || scheduled_due,
         state.last_render,
         now,
     ) {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(SIZE.0 as f32, SIZE.1 as f32),
-            )),
-            events: std::mem::take(&mut state.pending_input),
-            ..Default::default()
-        };
-        renderer.paint(context, ui, input, overlay)?;
+        let time = now.saturating_duration_since(state.started).as_secs_f64();
+        let input = frame_input(std::mem::take(&mut state.pending_input), time);
+        let mut delay = renderer.paint(context, ui, input, overlay)?;
+        if delay.is_zero() && !ui.exit_requested() {
+            // クリックで画面やダイアログが切り替わると、egui はすぐの再描画を求める。
+            // 次の入力を待たずにもう 1 回描画し、1 回のクリックで結果を OpenVR に届ける。
+            delay = renderer.paint(context, ui, frame_input(Vec::new(), time), overlay)?;
+        }
         state.last_render = now;
+        state.next_repaint = (delay < MAX_SCHEDULED_REPAINT).then(|| now + delay);
         if ui.exit_requested() {
             // 終了ボタンが押されたフレームのうちに終了する。OpenVr の破棄で VR_Shutdown が呼ばれ、オーバーレイも消える。
             ui.dashboard_hidden();
@@ -232,8 +287,9 @@ impl GlHost {
         ui: &mut AppUi,
         input: egui::RawInput,
         overlay: &mut dyn OverlayBackend,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Duration> {
         let output = context.run(input, |context| ui.show(context));
+        let delay = repaint_delay(&output);
         if context.wants_keyboard_input() && !self.keyboard_open {
             match overlay.show_keyboard("", 256) {
                 Ok(()) => self.keyboard_open = true,
@@ -298,7 +354,7 @@ impl GlHost {
                 pixels,
             })?;
         }
-        Ok(())
+        Ok(delay)
     }
 }
 impl OverlayRenderer for GlHost {
@@ -308,7 +364,7 @@ impl OverlayRenderer for GlHost {
         ui: &mut AppUi,
         input: egui::RawInput,
         overlay: &mut dyn OverlayBackend,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Duration> {
         GlHost::paint(self, context, ui, input, overlay)
     }
     fn keyboard_closed(&mut self) {
@@ -334,11 +390,18 @@ pub fn map_events(events: &[OverlayEvent], position: &mut egui::Pos2) -> Vec<egu
                 *position = egui::pos2(*x, SIZE.1 as f32 - *y);
                 mapped.push(egui::Event::PointerMoved(*position));
             }
-            OverlayEvent::ButtonDown | OverlayEvent::ButtonUp => {
+            OverlayEvent::ButtonDown { x, y } | OverlayEvent::ButtonUp { x, y } => {
+                // 押した位置が届いていれば、移動イベントを待たずにその位置へポインターを動かしてから押す。
+                if let Some(pressed_at) = overlay_point(*x, *y) {
+                    if pressed_at != *position {
+                        *position = pressed_at;
+                        mapped.push(egui::Event::PointerMoved(pressed_at));
+                    }
+                }
                 mapped.push(egui::Event::PointerButton {
                     pos: *position,
                     button: egui::PointerButton::Primary,
-                    pressed: matches!(event, OverlayEvent::ButtonDown),
+                    pressed: matches!(event, OverlayEvent::ButtonDown { .. }),
                     modifiers: egui::Modifiers::default(),
                 })
             }
@@ -360,6 +423,18 @@ pub fn map_events(events: &[OverlayEvent], position: &mut egui::Pos2) -> Vec<egu
         }
     }
     mapped
+}
+
+/// ボタンのイベントに付いた OpenVR の座標（左下が原点）を egui の座標に直す。
+/// 有限でない値、原点ちょうどの値（座標のないイベント）、画面外の値は使わない。
+fn overlay_point(x: f32, y: f32) -> Option<egui::Pos2> {
+    let (width, height) = (SIZE.0 as f32, SIZE.1 as f32);
+    let valid = x.is_finite()
+        && y.is_finite()
+        && !(x == 0.0 && y == 0.0)
+        && (0.0..=width).contains(&x)
+        && (0.0..=height).contains(&y);
+    valid.then(|| egui::pos2(x, height - y))
 }
 
 /// 表示中の入力変化と定期更新の時刻から描画要否を決める。
@@ -408,19 +483,9 @@ pub fn run(
     }
     let error = Arc::new(Mutex::new(None::<String>));
     let error_output = error.clone();
-    let mut state = TickState {
-        pointer: egui::Pos2::ZERO,
-        pending_input: Vec::new(),
-        last_render: Instant::now() - Duration::from_secs(1),
-        last_visible: false,
-    };
+    let mut state = TickState::new(Instant::now());
     event_loop.run(move |event, target| {
-        let interval = if state.last_visible {
-            VISIBLE_POLL_INTERVAL
-        } else {
-            HIDDEN_POLL_INTERVAL
-        };
-        target.set_control_flow(ControlFlow::WaitUntil(Instant::now() + interval));
+        target.set_control_flow(ControlFlow::WaitUntil(next_wake(&state, Instant::now())));
         if let Event::AboutToWait = event {
             match tick(
                 &mut host,
@@ -431,7 +496,9 @@ pub fn run(
                 Instant::now(),
             ) {
                 Ok(true) => target.exit(),
-                Ok(false) => {}
+                // 描画で決まった次の再描画の時刻に合わせて、待ち時間を決め直す。
+                Ok(false) => target
+                    .set_control_flow(ControlFlow::WaitUntil(next_wake(&state, Instant::now()))),
                 Err(err) => {
                     if let Ok(mut output) = error_output.lock() {
                         *output = Some(err.to_string());
@@ -450,10 +517,15 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
     struct TestRenderer {
         frames: usize,
         events: Vec<egui::Event>,
         keyboard_closes: usize,
+        /// 描画ごとに返す再描画の待ち時間。空なら要求なしとして扱う。
+        delays: std::collections::VecDeque<Duration>,
+        /// 描画ごとに受け取った時刻と入力イベントの数。
+        inputs: Vec<(Option<f64>, usize)>,
     }
     impl OverlayRenderer for TestRenderer {
         fn paint(
@@ -462,15 +534,16 @@ mod tests {
             _ui: &mut AppUi,
             input: egui::RawInput,
             overlay: &mut dyn OverlayBackend,
-        ) -> anyhow::Result<()> {
+        ) -> anyhow::Result<Duration> {
             self.frames += 1;
+            self.inputs.push((input.time, input.events.len()));
             self.events.extend(input.events);
             overlay.submit(OverlayFrame::Rgba {
                 width: 1,
                 height: 1,
                 pixels: vec![0; 4],
             })?;
-            Ok(())
+            Ok(self.delays.pop_front().unwrap_or(Duration::MAX))
         }
         fn keyboard_closed(&mut self) {
             self.keyboard_closes += 1;
@@ -489,21 +562,12 @@ mod tests {
             ThemeMode::Dark,
         );
         let mut overlay = fu_mock::MockOverlay::default();
-        let mut renderer = TestRenderer {
-            frames: 0,
-            events: Vec::new(),
-            keyboard_closes: 0,
-        };
+        let mut renderer = TestRenderer::default();
         let now = Instant::now();
-        let mut state = TickState {
-            pointer: egui::Pos2::ZERO,
-            pending_input: Vec::new(),
-            last_render: now - Duration::from_secs(1),
-            last_visible: false,
-        };
+        let mut state = TickState::new(now);
         overlay.events.extend([
             OverlayEvent::MouseMove { x: 12.0, y: 24.0 },
-            OverlayEvent::ButtonDown,
+            OverlayEvent::ButtonDown { x: 12.0, y: 24.0 },
             OverlayEvent::Scroll { x: 0.0, y: 2.0 },
             OverlayEvent::KeyboardCharInput("a".into()),
         ]);
@@ -579,10 +643,10 @@ mod tests {
             ui: &mut AppUi,
             _input: egui::RawInput,
             _overlay: &mut dyn OverlayBackend,
-        ) -> anyhow::Result<()> {
+        ) -> anyhow::Result<Duration> {
             // 描画中に終了ボタンが押された場合を再現する。
             ui.request_exit();
-            Ok(())
+            Ok(Duration::ZERO)
         }
         fn keyboard_closed(&mut self) {}
     }
@@ -598,12 +662,7 @@ mod tests {
         )
     }
     fn exit_test_state(now: Instant) -> TickState {
-        TickState {
-            pointer: egui::Pos2::ZERO,
-            pending_input: Vec::new(),
-            last_render: now - Duration::from_secs(1),
-            last_visible: false,
-        }
+        TickState::new(now)
     }
     #[test]
     fn exit_request_makes_tick_exit() {
@@ -615,11 +674,7 @@ mod tests {
         let mut ui = exit_test_ui(&context);
         ui.request_exit();
         assert!(ui.exit_requested());
-        let mut renderer = TestRenderer {
-            frames: 0,
-            events: Vec::new(),
-            keyboard_closes: 0,
-        };
+        let mut renderer = TestRenderer::default();
         let mut state = exit_test_state(now);
         assert!(tick(
             &mut renderer,
@@ -646,6 +701,150 @@ mod tests {
         )
         .unwrap());
     }
+    /// 起動直後に届く動作情報を先に受け取り、以降の描画回数の判定に混ざらないようにする。
+    fn drain_initial_telemetry(ui: &mut AppUi) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ui.poll_worker() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    #[test]
+    fn zero_repaint_delay_paints_again_and_timed_repaint_fires_when_due() {
+        let context = egui::Context::default();
+        let mut ui = exit_test_ui(&context);
+        drain_initial_telemetry(&mut ui);
+        let mut overlay = fu_mock::MockOverlay::default();
+        let mut renderer = TestRenderer::default();
+        // 1 回目の描画はクリックで画面が変わった場合を再現し、すぐの再描画を求める。
+        // 追加の描画はホバー詳細の待ち時間として 80 ms 後の再描画を求める。
+        renderer
+            .delays
+            .extend([Duration::ZERO, Duration::from_millis(80)]);
+        let now = Instant::now();
+        let mut state = TickState::new(now);
+        overlay.events.extend([
+            OverlayEvent::MouseMove { x: 100.0, y: 900.0 },
+            OverlayEvent::ButtonDown { x: 100.0, y: 900.0 },
+            OverlayEvent::ButtonUp { x: 100.0, y: 900.0 },
+        ]);
+        let tick_at = |renderer: &mut TestRenderer,
+                       overlay: &mut fu_mock::MockOverlay,
+                       ui: &mut AppUi,
+                       state: &mut TickState,
+                       offset: u64| {
+            tick(
+                renderer,
+                overlay,
+                &context,
+                ui,
+                state,
+                now + Duration::from_millis(offset),
+            )
+            .unwrap()
+        };
+        assert!(!tick_at(
+            &mut renderer,
+            &mut overlay,
+            &mut ui,
+            &mut state,
+            0
+        ));
+        // 同じ tick の中で、入力を空にしたもう 1 回の描画が行われる。
+        assert_eq!(renderer.frames, 2);
+        assert_eq!(renderer.inputs[0], (Some(0.0), 3));
+        assert_eq!(renderer.inputs[1], (Some(0.0), 0));
+        assert_eq!(state.next_repaint, Some(now + Duration::from_millis(80)));
+
+        // 予定の時刻より前は、入力がなければ描画しない。
+        assert!(!tick_at(
+            &mut renderer,
+            &mut overlay,
+            &mut ui,
+            &mut state,
+            40
+        ));
+        assert_eq!(renderer.frames, 2);
+
+        // 予定の時刻を過ぎたら、入力がなくても描画し、経過時間を渡す。
+        assert!(!tick_at(
+            &mut renderer,
+            &mut overlay,
+            &mut ui,
+            &mut state,
+            80
+        ));
+        assert_eq!(renderer.frames, 3);
+        let (time, events) = renderer.inputs[2];
+        assert_eq!(events, 0);
+        assert!((time.unwrap() - 0.08).abs() < 1e-9);
+        // 再描画の要求がなければ予定を消し、次の入力まで描画しない。
+        assert_eq!(state.next_repaint, None);
+        assert!(!tick_at(
+            &mut renderer,
+            &mut overlay,
+            &mut ui,
+            &mut state,
+            120
+        ));
+        assert_eq!(renderer.frames, 3);
+    }
+    #[test]
+    fn wake_time_follows_scheduled_repaint_only_while_visible() {
+        let now = Instant::now();
+        let mut state = TickState::new(now);
+        state.next_repaint = Some(now + Duration::from_millis(5));
+        assert_eq!(next_wake(&state, now), now + HIDDEN_POLL_INTERVAL);
+        state.last_visible = true;
+        assert_eq!(next_wake(&state, now), now + Duration::from_millis(5));
+        state.next_repaint = Some(now + Duration::from_secs(10));
+        assert_eq!(next_wake(&state, now), now + VISIBLE_POLL_INTERVAL);
+        // 過ぎた予定は今すぐ起こす。
+        state.next_repaint = Some(now);
+        assert_eq!(
+            next_wake(&state, now + Duration::from_millis(3)),
+            now + Duration::from_millis(3)
+        );
+    }
+    #[test]
+    fn button_events_press_at_their_own_position() {
+        let mut pos = egui::pos2(10.0, 10.0);
+        // 移動イベントがなくても、押した位置へポインターを動かしてから押す。
+        let events = map_events(
+            &[
+                OverlayEvent::ButtonDown { x: 200.0, y: 300.0 },
+                OverlayEvent::ButtonUp { x: 200.0, y: 300.0 },
+            ],
+            &mut pos,
+        );
+        let target = egui::pos2(200.0, SIZE.1 as f32 - 300.0);
+        assert_eq!(pos, target);
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0], egui::Event::PointerMoved(target));
+        assert!(matches!(
+            events[1],
+            egui::Event::PointerButton { pos, pressed: true, .. } if pos == target
+        ));
+        assert!(matches!(
+            events[2],
+            egui::Event::PointerButton { pos, pressed: false, .. } if pos == target
+        ));
+        // 座標がない、または使えない値なら直前の位置で押す。
+        for (x, y) in [
+            (0.0, 0.0),
+            (f32::NAN, 10.0),
+            (10.0, f32::INFINITY),
+            (-5.0, 10.0),
+            (10.0, SIZE.1 as f32 + 1.0),
+        ] {
+            let events = map_events(&[OverlayEvent::ButtonDown { x, y }], &mut pos);
+            assert_eq!(pos, target);
+            assert_eq!(events.len(), 1);
+            assert!(matches!(
+                events[0],
+                egui::Event::PointerButton { pos, pressed: true, .. } if pos == target
+            ));
+        }
+    }
     #[test]
     fn render_requires_visibility_and_change() {
         let now = Instant::now();
@@ -670,7 +869,7 @@ mod tests {
         let events = map_events(
             &[
                 OverlayEvent::MouseMove { x: 12.0, y: 24.0 },
-                OverlayEvent::ButtonDown,
+                OverlayEvent::ButtonDown { x: 12.0, y: 24.0 },
                 OverlayEvent::Scroll { x: 0.0, y: 2.0 },
                 OverlayEvent::KeyboardCharInput("a".into()),
             ],

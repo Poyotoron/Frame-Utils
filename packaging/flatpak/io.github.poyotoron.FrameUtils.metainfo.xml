@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.poyotoron.FrameUtils</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Poyo's Frame Utils</name>
+  <summary>Adjust VR display and device settings</summary>
+  <description>
+    <p>View and adjust VR display settings and available device controls from a dashboard overlay.</p>
+  </description>
+  <launchable type="desktop-id">io.github.poyotoron.FrameUtils.desktop</launchable>
+</component>

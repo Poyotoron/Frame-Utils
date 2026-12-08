@@ -686,6 +686,11 @@ fn is_quit_event(event_type: u32) -> bool {
     matches!(event_type, 700 | 701 | 704)
 }
 
+/// `EVRMouseButton` のうち、主ボタン（左 = 1）として扱うものか。値のない 0 も左とみなす。
+fn is_primary_button(button: u32) -> bool {
+    matches!(button, 0 | 1)
+}
+
 /// オーバーレイのイベントキューから届いたイベントをアプリのイベントに変換する。
 fn map_overlay_event(event: &VrEvent) -> Option<OverlayEvent> {
     match event.event_type {
@@ -693,8 +698,20 @@ fn map_overlay_event(event: &VrEvent) -> Option<OverlayEvent> {
             let (x, y, _) = event.fields();
             Some(OverlayEvent::MouseMove { x, y })
         }
-        301 => Some(OverlayEvent::ButtonDown),
-        302 => Some(OverlayEvent::ButtonUp),
+        // VREvent_MouseButtonDown / Up も VREvent_Mouse_t { x, y, button } を持つ。
+        // 直前の移動イベントを待たずに押した位置で判定できるよう、座標を渡す。
+        // button は EVRMouseButton（左 = 1）。0 は左として扱い、右や中央は無視する。
+        301 | 302 => {
+            let (x, y, button) = event.fields();
+            if !is_primary_button(button) {
+                return None;
+            }
+            Some(if event.event_type == 301 {
+                OverlayEvent::ButtonDown { x, y }
+            } else {
+                OverlayEvent::ButtonUp { x, y }
+            })
+        }
         305 | 309 => {
             let (x, y, _) = event.fields();
             Some(OverlayEvent::Scroll { x, y })
@@ -862,6 +879,45 @@ mod tests {
         for event_type in [0, 300, 501, 702, 703, 705] {
             assert!(!is_quit_event(event_type));
         }
+    }
+    #[test]
+    fn mouse_button_events_keep_coordinates_and_ignore_secondary_buttons() {
+        let mouse = |event_type: u32, x: f32, y: f32, button: u64| VrEvent {
+            event_type,
+            data: [
+                u64::from(x.to_bits()) | (u64::from(y.to_bits()) << 32),
+                button,
+                0,
+                0,
+                0,
+                0,
+            ],
+            ..VrEvent::default()
+        };
+        assert_eq!(
+            map_overlay_event(&mouse(301, 120.5, 640.0, 1)),
+            Some(OverlayEvent::ButtonDown { x: 120.5, y: 640.0 })
+        );
+        assert_eq!(
+            map_overlay_event(&mouse(302, 121.0, 639.0, 1)),
+            Some(OverlayEvent::ButtonUp { x: 121.0, y: 639.0 })
+        );
+        // 値のない既定のイベントは左ボタンの原点として扱う。
+        assert_eq!(
+            map_overlay_event(&VrEvent {
+                event_type: 301,
+                ..VrEvent::default()
+            }),
+            Some(OverlayEvent::ButtonDown { x: 0.0, y: 0.0 })
+        );
+        for button in [2, 4] {
+            assert_eq!(map_overlay_event(&mouse(301, 1.0, 1.0, button)), None);
+            assert_eq!(map_overlay_event(&mouse(302, 1.0, 1.0, button)), None);
+        }
+        assert_eq!(
+            map_overlay_event(&mouse(300, 10.0, 20.0, 0)),
+            Some(OverlayEvent::MouseMove { x: 10.0, y: 20.0 })
+        );
     }
     /// 関数テーブル内のフィールド位置を、ポインタ何個目かのスロット番号に直す。
     macro_rules! slot {

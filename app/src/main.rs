@@ -136,6 +136,17 @@ enum Command {
 fn manifest_path(data_dir: &Path) -> PathBuf {
     data_dir.join("manifest/poyo-frame-utils.vrmanifest")
 }
+fn manifest_data_dir(default_data_dir: &Path) -> PathBuf {
+    if cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some() {
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            if home.is_dir() {
+                return home.join(".local/share/poyo-frame-utils");
+            }
+        }
+    }
+    default_data_dir.to_path_buf()
+}
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures")
 }
@@ -175,7 +186,7 @@ fn write_manifest_status(
     )?;
     Ok(())
 }
-fn manifest(executable: &Path) -> serde_json::Value {
+fn build_manifest_json(executable: &Path, flatpak_id: Option<&str>) -> serde_json::Value {
     let binary_key = if cfg!(windows) {
         "binary_path_windows"
     } else {
@@ -192,9 +203,16 @@ fn manifest(executable: &Path) -> serde_json::Value {
     } else {
         path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
     };
-    application[binary_key] = json!(path);
-    if cfg!(target_os = "linux") {
-        application["binary_path_linux_arm"] = json!(path);
+    if let Some(id) = flatpak_id {
+        application["binary_path_linux"] = json!("/usr/bin/flatpak");
+        application["binary_path_linux_arm"] = json!("/usr/bin/flatpak");
+        application["arguments"] = json!(format!("run {id}"));
+        application["arguments_linux_arm"] = json!(format!("run {id}"));
+    } else {
+        application[binary_key] = json!(path);
+        if cfg!(target_os = "linux") {
+            application["binary_path_linux_arm"] = json!(path);
+        }
     }
     json!({"source":"builtin","applications":[application]})
 }
@@ -205,7 +223,10 @@ fn write_manifest(path: &Path) -> anyhow::Result<()> {
     )?;
     std::fs::write(
         path,
-        serde_json::to_vec_pretty(&manifest(&std::env::current_exe()?))?,
+        serde_json::to_vec_pretty(&build_manifest_json(
+            &std::env::current_exe()?,
+            std::env::var("FLATPAK_ID").ok().as_deref(),
+        ))?,
     )?;
     Ok(())
 }
@@ -235,7 +256,7 @@ fn diagnose_report(paths: &ResolvedPaths, data_dir: &Path) -> serde_json::Value 
         .as_deref()
         .and_then(|runtime| Schema::scan(runtime, None).ok())
         .unwrap_or_default();
-    let manifest = manifest_path(data_dir);
+    let manifest = manifest_path(&manifest_data_dir(data_dir));
     let manifest_status: serde_json::Value = std::fs::read(manifest_status_path(data_dir))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -515,7 +536,7 @@ fn run() -> anyhow::Result<()> {
             return Ok(());
         }
         Some(Command::RegisterManifest { autolaunch }) => {
-            let path = manifest_path(data_dir);
+            let path = manifest_path(&manifest_data_dir(data_dir));
             write_manifest(&path)?;
             let result = fu_openvr::OpenVr::open_with_runtimes(
                 paths.openvr_lib.resolved.as_deref(),
@@ -537,7 +558,7 @@ fn run() -> anyhow::Result<()> {
             return Ok(());
         }
         Some(Command::UnregisterManifest) => {
-            let path = manifest_path(data_dir);
+            let path = manifest_path(&manifest_data_dir(data_dir));
             let result = fu_openvr::OpenVr::open_with_runtimes(
                 paths.openvr_lib.resolved.as_deref(),
                 &paths.runtime.candidates_checked,
@@ -714,7 +735,7 @@ mod tests {
     #[test]
     fn manifest_has_absolute_binary_path() {
         let executable = std::env::current_exe().unwrap();
-        let value = manifest(&executable);
+        let value = build_manifest_json(&executable, None);
         let key = if cfg!(windows) {
             "binary_path_windows"
         } else {
@@ -729,8 +750,25 @@ mod tests {
         }
     }
     #[test]
+    fn flatpak_manifest_launches_host_command() {
+        let application = &build_manifest_json(
+            Path::new("/app/bin/poyo-frame-utils"),
+            Some("io.github.poyotoron.FrameUtils"),
+        )["applications"][0];
+        assert_eq!(application["binary_path_linux"], "/usr/bin/flatpak");
+        assert_eq!(application["binary_path_linux_arm"], "/usr/bin/flatpak");
+        assert_eq!(
+            application["arguments"],
+            "run io.github.poyotoron.FrameUtils"
+        );
+        assert_eq!(
+            application["arguments_linux_arm"],
+            "run io.github.poyotoron.FrameUtils"
+        );
+    }
+    #[test]
     fn manifest_strips_windows_verbatim_prefix() {
-        let value = manifest(Path::new(r"\\?\C:\frame-utils.exe"));
+        let value = build_manifest_json(Path::new(r"\\?\C:\frame-utils.exe"), None);
         assert_eq!(
             value["applications"][0][if cfg!(windows) {
                 "binary_path_windows"
@@ -739,7 +777,7 @@ mod tests {
             }],
             r"C:\frame-utils.exe"
         );
-        let unc = manifest(Path::new(r"\\?\UNC\server\share\frame-utils.exe"));
+        let unc = build_manifest_json(Path::new(r"\\?\UNC\server\share\frame-utils.exe"), None);
         assert_eq!(
             unc["applications"][0][if cfg!(windows) {
                 "binary_path_windows"

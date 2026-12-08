@@ -1,0 +1,46 @@
+id: io.github.poyotoron.FrameUtils
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: poyo-frame-utils
+finish-args:
+  - --share=ipc
+  # Linux abstract Unix socket namespace access is required for SteamVR SteamVR_Namespace IPC; the application makes zero network calls.
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # OpenVR shared-memory property containers require /dev/shm.
+  - --device=shm
+  - --talk-name=com.steampowered.SteamOSManager1
+  - --filesystem=xdg-config/openvr:rw
+  - --filesystem=~/.local/share/Steam/config:rw
+  # libopenvr_api.so writes client log files here.
+  - --filesystem=~/.local/share/Steam/logs:rw
+  - --filesystem=~/.local/share/poyo-frame-utils:create
+  - --filesystem=/opt/steamvr:ro
+  - --filesystem=host-os:ro
+  - --filesystem=/sys/class:ro
+modules:
+  - name: poyo-frame-utils
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 poyo-frame-utils /app/bin/poyo-frame-utils
+      - install -Dm644 io.github.poyotoron.FrameUtils.desktop /app/share/applications/io.github.poyotoron.FrameUtils.desktop
+      - install -Dm644 io.github.poyotoron.FrameUtils.metainfo.xml /app/share/metainfo/io.github.poyotoron.FrameUtils.metainfo.xml
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/io.github.poyotoron.FrameUtils.svg
+      - install -Dm644 LICENSE /app/share/licenses/io.github.poyotoron.FrameUtils/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/licenses/io.github.poyotoron.FrameUtils/THIRD_PARTY_NOTICES.md
+    sources:
+      - type: file
+        path: ../../target/release/poyo-frame-utils
+      - type: file
+        path: io.github.poyotoron.FrameUtils.desktop
+      - type: file
+        path: io.github.poyotoron.FrameUtils.metainfo.xml
+      - type: file
+        path: ../../assets/icon.svg
+      - type: file
+        path: ../../LICENSE
+      - type: file
+        path: ../../THIRD_PARTY_NOTICES.md

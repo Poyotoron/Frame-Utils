@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Poyo's Frame Utils
+Exec=poyo-frame-utils --mode auto
+Icon=io.github.poyotoron.FrameUtils
+Categories=Utility;Settings;
+Terminal=false

@@ -6,7 +6,7 @@ A lightweight native Rust configuration utility for **Steam Frame** (`aarch64-un
 
 ## Key Features
 
-- **In-VR Dashboard Overlay & Desktop Fallback**: Renders via `egui` into an OpenVR dashboard overlay (`poyo.frameutils`) and automatically falls back to a native `eframe` (`glow`) window when OpenVR is unavailable.
+- **In-VR Dashboard Overlay & Desktop Fallback**: Renders via `egui` into an OpenVR dashboard overlay (`poyo.frameutils`) starting on a curated **Home** quick-settings page (VR brightness, resolution scale, refresh rate, motion smoothing, and available device performance presets), and automatically falls back to a native `eframe` (`glow`) window when OpenVR is unavailable.
 - **SteamVR Settings Management**:
   - Scans `default.vrsettings` and driver override files (such as `driver_cv` and `frame_hmd/resources/frame_hmd_additional.vrsettings`) across the SteamVR runtime to discover keys dynamically alongside curated metadata.
   - Uses `IVRSettings` (`Sync`) when OpenVR is active without modifying `steamvr.vrsettings` directly, and atomic file writes with automatic backups when offline.
@@ -89,9 +89,11 @@ cargo check --workspace --all-targets --target aarch64-unknown-linux-gnu
 cargo clippy --workspace --all-targets --target aarch64-unknown-linux-gnu -- -D warnings
 ```
 
-### Device Verification on Steam Frame
+### Flatpak Bundle & Device Verification on Steam Frame
 
-See [docs/device-verification.md](docs/device-verification.md) (Japanese) for transferring the ARM64 binary (`aarch64-unknown-linux-gnu`), running `diagnose --json`, registering the `.vrmanifest`, and verifying overlay operation on a real Steam Frame.
+Single-file `.flatpak` bundles (`io.github.poyotoron.FrameUtils`) can be installed on SteamOS / Linux ARM64 via `flatpak install --user poyo-frame-utils-<version>-aarch64.flatpak`, or built from a release binary with `packaging/flatpak/build-bundle.sh`.
+
+See [docs/install.md](docs/install.md) and [docs/device-verification.md](docs/device-verification.md) (Japanese) for Flatpak installation, transferring the standalone ARM64 binary (`aarch64-unknown-linux-gnu`), running `diagnose --json`, registering the `.vrmanifest`, and verifying overlay operation on a real Steam Frame.
 
 ## License
 

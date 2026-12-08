@@ -140,8 +140,25 @@ fn spawn_worker(root: PathBuf) -> (Sender<WorkerCommand>, Receiver<WorkerResult>
 
 pub const ICON_SVG: &str = include_str!("../../../assets/icon.svg");
 
+/// トップページの「表示・明るさ・解像度」に並べる SteamVR 設定（`steamvr` セクションのキー）。
+pub const HOME_VISUAL_KEYS: [&str; 5] = [
+    "analogGain",
+    "supersampleScale",
+    "supersampleManualOverride",
+    "preferredRefreshRate",
+    "motionSmoothing",
+];
+/// トップページの「端末パフォーマンス」に並べる端末機能。端末が報告したものだけを表示する。
+pub const HOME_PERFORMANCE_IDS: [&str; 3] = [
+    "com.steampowered.SteamOSManager1.PerformanceProfile1.PerformanceProfile",
+    "com.steampowered.SteamOSManager1.GpuPerformanceLevel1.GpuPerformanceLevel",
+    "com.steampowered.SteamOSManager1.CpuBoost1.CpuBoostState",
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Screen {
+    /// よく使う設定を集めたトップページ。各項目は元の画面にも残る。
+    Home,
     SteamVr,
     Preferences,
     Hardware,
@@ -152,7 +169,8 @@ pub enum Screen {
     AppSettings,
 }
 impl Screen {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
+        Self::Home,
         Self::SteamVr,
         Self::Preferences,
         Self::Hardware,
@@ -164,6 +182,7 @@ impl Screen {
     ];
     pub fn key(self) -> &'static str {
         match self {
+            Self::Home => "home",
             Self::SteamVr => "steamvr",
             Self::Preferences => "preferences",
             Self::Hardware => "hardware",
@@ -366,7 +385,7 @@ impl AppUi {
             config_path,
             language,
             theme,
-            screen: Screen::SteamVr,
+            screen: Screen::Home,
             search: String::new(),
             changed_only: false,
             curated_only: false,
@@ -1606,6 +1625,7 @@ impl Drop for AppUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Id;
     struct SharedLiveValue(std::sync::Arc<std::sync::Mutex<Option<SettingValue>>>);
     impl SettingsBackend for SharedLiveValue {
         fn kind(&self) -> BackendKind {
@@ -2254,13 +2274,256 @@ mod tests {
         assert_eq!(saved.ui.lang, Some(Language::Ja));
         assert_eq!(saved.ui.theme, Some(fu_core::i18n::ThemeChoice::Light));
     }
+    /// オーバーレイと同じ大きさの画面で 1 フレーム描画する。
+    fn overlay_frame(ctx: &egui::Context, app: &mut AppUi, time: f64, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.show(ctx));
+    }
+    fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+    /// ポインターを動かしてから 1 回だけ押して離す。
+    fn single_click(ctx: &egui::Context, app: &mut AppUi, time: &mut f64, pos: egui::Pos2) {
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![press(pos, true)],
+            vec![press(pos, false)],
+        ] {
+            overlay_frame(ctx, app, *time, events);
+            *time += 0.05;
+        }
+    }
+    /// ナビゲーションの項目の中央。ブランド表示（84）と余白（12）の下に、高さ 64 の項目が並ぶ。
+    fn nav_center(screen: Screen) -> egui::Pos2 {
+        let index = Screen::ALL.iter().position(|item| *item == screen).unwrap();
+        egui::pos2(124.0, 84.0 + 12.0 + 64.0 * index as f32 + 32.0)
+    }
+    fn setting_detail(ctx: &egui::Context, key: &str) -> Option<egui::Response> {
+        ctx.read_response(Id::new(("setting-row", "steamvr", key)).with("detail"))
+    }
+    fn home_schema() -> Schema {
+        let user = fu_core::schema::parse_tolerant(
+            r#"{"steamvr":{"analogGain":1.0,"supersampleScale":1.0,"supersampleManualOverride":false,"preferredRefreshRate":90.0,"motionSmoothing":false,"enableHomeApp":true}}"#,
+        )
+        .unwrap();
+        Schema::scan(std::path::Path::new("missing-runtime"), Some(&user)).unwrap()
+    }
+    #[test]
+    fn home_is_default_and_shares_rows_and_state_with_steamvr_tab() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let gain = SettingKey::new("steamvr", "analogGain");
+        let mut settings = fu_mock::MockSettings::default();
+        settings
+            .values
+            .extend([(gain.clone(), SettingValue::F32(1.0))]);
+        let mut app = new_app(&ctx, Box::new(settings), home_schema(), temp.path());
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(Screen::ALL.len(), 9);
+        assert_eq!(Screen::ALL[0], Screen::Home);
+        let mut time = 0.0;
+        for _ in 0..2 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        for key in [
+            "analogGain",
+            "supersampleScale",
+            "supersampleManualOverride",
+            "preferredRefreshRate",
+            "motionSmoothing",
+        ] {
+            assert!(setting_detail(&ctx, key).is_some(), "{key} is not on Home");
+        }
+        // トップページに選んでいない項目は並べない。
+        assert!(setting_detail(&ctx, "enableHomeApp").is_none());
+        // 端末機能が報告されていなければ、端末パフォーマンスの区分は出さない。
+        assert!(app.data.capabilities.is_empty());
+
+        // 1 回のクリックで編集ダイアログが開く。
+        let home_rect = setting_detail(&ctx, "analogGain").unwrap().rect;
+        let edit = egui::pos2(
+            home_rect.right() + 4.0 + widgets::EDIT_W / 2.0,
+            home_rect.center().y,
+        );
+        single_click(&ctx, &mut app, &mut time, edit);
+        assert_eq!(app.selected.as_ref(), Some(&gain));
+        assert_eq!(app.edit_value, "1");
+
+        // 書き込みは SteamVR 設定の画面と同じ安全確認と状態を通る。
+        app.selected = None;
+        app.begin_setting_edit(&gain, SettingValue::F32(1.2));
+        assert!(app.pending.is_some());
+        app.apply_pending();
+        assert_eq!(app.banner, None);
+        assert_eq!(app.values.get(&gain), Some(&Some(SettingValue::F32(1.2))));
+        assert_eq!(
+            app.backend.get(&gain, ValueType::F32).unwrap(),
+            Some(SettingValue::F32(1.2))
+        );
+
+        // ナビゲーションも 1 回のクリックで切り替わり、同じ行が SteamVR 設定の画面にも並ぶ。
+        single_click(&ctx, &mut app, &mut time, nav_center(Screen::SteamVr));
+        assert_eq!(app.screen, Screen::SteamVr);
+        for _ in 0..2 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        let steamvr_rect = setting_detail(&ctx, "analogGain").unwrap().rect;
+        assert_ne!(steamvr_rect, home_rect);
+        assert!(setting_detail(&ctx, "enableHomeApp").is_some());
+        assert_eq!(app.values.get(&gain), Some(&Some(SettingValue::F32(1.2))));
+
+        // トップページへ 1 回のクリックで戻る。
+        single_click(&ctx, &mut app, &mut time, nav_center(Screen::Home));
+        assert_eq!(app.screen, Screen::Home);
+    }
+
+    #[test]
+    fn home_lists_reported_performance_capabilities() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            home_schema(),
+            temp.path(),
+        );
+        app.attach_system(fixture_system());
+        wait_idle(&mut app);
+        let mut time = 0.0;
+        for _ in 0..2 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        for id in HOME_PERFORMANCE_IDS {
+            let reported = app.data.capabilities.iter().any(|row| row.0 == id);
+            let shown = ctx
+                .read_response(Id::new(("capability-row", id)).with("detail"))
+                .is_some();
+            assert_eq!(shown, reported, "{id}");
+        }
+        assert!(app
+            .data
+            .capabilities
+            .iter()
+            .any(|row| HOME_PERFORMANCE_IDS.contains(&row.0.as_str())));
+        // 報告されていても、トップページに選んでいない端末機能は並べない。
+        assert!(ctx
+            .read_response(Id::new(("capability-row", TDP)).with("detail"))
+            .is_none());
+    }
+
+    #[test]
+    fn row_hover_moves_between_rows_and_actions_click_first_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = new_app(
+            &ctx,
+            Box::new(fu_mock::MockSettings::default()),
+            home_schema(),
+            temp.path(),
+        );
+        app.screen = Screen::SteamVr;
+        let mut time = 0.0;
+        for _ in 0..2 {
+            overlay_frame(&ctx, &mut app, time, Vec::new());
+            time += 0.05;
+        }
+        let first = setting_detail(&ctx, "analogGain").unwrap().rect;
+        let second = setting_detail(&ctx, "supersampleScale").unwrap().rect;
+        let hover_at = |ctx: &egui::Context, app: &mut AppUi, time: &mut f64, pos: egui::Pos2| {
+            overlay_frame(ctx, app, *time, vec![egui::Event::PointerMoved(pos)]);
+            // 時刻を進め、ホバー詳細の待ち時間を過ぎてから判定する。
+            for _ in 0..3 {
+                *time += 0.1;
+                overlay_frame(ctx, app, *time, Vec::new());
+            }
+        };
+        hover_at(&ctx, &mut app, &mut time, first.center());
+        let response = setting_detail(&ctx, "analogGain").unwrap();
+        assert!(response.hovered());
+        assert!(response.is_tooltip_open());
+        hover_at(&ctx, &mut app, &mut time, second.center());
+        let previous = setting_detail(&ctx, "analogGain").unwrap();
+        let current = setting_detail(&ctx, "supersampleScale").unwrap();
+        assert!(!previous.hovered());
+        assert!(!previous.is_tooltip_open());
+        assert!(current.hovered());
+        assert!(current.is_tooltip_open());
+
+        // 行のホバー判定は操作の列に重ならず、初期値ボタンは 1 回のクリックで反応する。
+        let reset = egui::pos2(
+            second.right() + 4.0 + widgets::ACTION_W - widgets::RESET_W / 2.0,
+            second.center().y,
+        );
+        assert!(!second.contains(reset));
+        // ボタンの上では行のホバー詳細ではなく、ボタンのホバーになる。
+        hover_at(&ctx, &mut app, &mut time, reset);
+        let row = setting_detail(&ctx, "supersampleScale").unwrap();
+        assert!(!row.hovered());
+        assert!(!row.is_tooltip_open());
+        single_click(&ctx, &mut app, &mut time, reset);
+        assert_eq!(
+            app.pending_reset,
+            Some(SettingKey::new("steamvr", "supersampleScale"))
+        );
+    }
+
     #[test]
     fn palette_contrast() {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let palette = ThemePalette::for_mode(mode);
             let ctx = egui::Context::default();
             palette.apply(&ctx, mode);
-            let visuals = &ctx.style().visuals;
+            theme::install_style(&ctx);
+            let style = ctx.style();
+            let visuals = &style.visuals;
+            // スクロールバーのつまみと溝は、どの状態でも 3:1 以上の差で見分けられる。
+            let scroll = style.spacing.scroll;
+            assert!(!scroll.floating);
+            assert!(scroll.bar_width >= 16.0);
+            ctx.options(|options| {
+                assert_eq!(options.input_options.max_click_dist, theme::CLICK_SLOP);
+                assert_eq!(
+                    options.input_options.max_click_duration,
+                    theme::CLICK_MAX_SECONDS
+                );
+            });
+            for (name, state) in [
+                ("inactive", &visuals.widgets.inactive),
+                ("hovered", &visuals.widgets.hovered),
+                ("active", &visuals.widgets.active),
+            ] {
+                let handle = if scroll.foreground_color {
+                    state.fg_stroke.color
+                } else {
+                    state.bg_fill
+                };
+                assert!(
+                    contrast_ratio(handle, visuals.extreme_bg_color) >= 3.0,
+                    "{mode:?} {name} scrollbar {handle:?} on {:?}",
+                    visuals.extreme_bg_color
+                );
+                assert!(
+                    contrast_ratio(state.fg_stroke.color, state.weak_bg_fill) >= 4.5,
+                    "{mode:?} {name} text on button fill"
+                );
+            }
+            assert!(contrast_ratio(palette.body, visuals.extreme_bg_color) >= 4.5);
             assert!(contrast_ratio(palette.body, palette.background) >= 4.5);
             assert!(contrast_ratio(palette.accent_text, palette.accent) >= 4.5);
             assert!(contrast_ratio(palette.accent_text, palette.destructive) >= 4.5);

@@ -2,6 +2,22 @@
 
 ## Steam Frame への配置
 
+### Flatpak パッケージでインストールする場合
+
+リリースの `poyo-frame-utils-<version>-aarch64.flatpak` を端末へコピーするかダウンロードし、`flatpak install` でインストールします。
+
+```bash
+flatpak install --user -y poyo-frame-utils-<version>-aarch64.flatpak
+```
+
+- 起動：`flatpak run io.github.poyotoron.FrameUtils`
+- 環境診断：`flatpak run io.github.poyotoron.FrameUtils diagnose --json`
+- ダッシュボード登録：`flatpak run io.github.poyotoron.FrameUtils register-manifest`（マニフェストはホストから参照できる `~/.local/share/poyo-frame-utils/manifest/poyo-frame-utils.vrmanifest` に生成され、`/usr/bin/flatpak run io.github.poyotoron.FrameUtils` を起動コマンドとして書き込みます）
+
+ソースまたはビルド済みバイナリから `.flatpak` を作成する場合は、`packaging/flatpak/build-bundle.sh` を使えます。
+
+### 単体バイナリのアーカイブを使う場合
+
 リリースの `poyo-frame-utils-<version>-aarch64-linux-gnu.tar.gz` を展開し、実行ファイル `poyo-frame-utils` を任意のディレクトリに置きます。ここでは `~/poyo-frame-utils/` に置く例で説明します。
 
 ```bash
@@ -55,7 +71,7 @@ SteamVR のダッシュボードにタブとして出すには、`.vrmanifest` �
 ## 起動方法
 
 ```text
-poyo-frame-utils [--mode auto|`--mode auto|overlay|desktop`|desktop] [--mock] [--lang ja|en] [--theme dark|light]
+poyo-frame-utils [--mode auto|overlay|desktop] [--mock] [--lang ja|en] [--theme dark|light]
                  [--openvr-lib <path>] [--vrpath <file>] [--steamvr-settings <file>]
                  [--vrpreferences <file>] [--deckard-dir <dir>] [--steam-logs <dir>]
 poyo-frame-utils register-manifest [--autolaunch]
@@ -73,7 +89,7 @@ poyo-frame-utils diagnose [--json]
 | `--vrpath <file>` | `openvrpaths.vrpath` のパス |
 | `--steamvr-settings <file>` | `steamvr.vrsettings` のパス |
 | `--vrpreferences <file>` | `vrpreferences.json` のパス（閲覧専用で読み込みます） |
-| `--deckard-dir <dir>` | 端末情報ディレクトリ（既定の探索先は `/usr/share/deckard/`） |
+| `--deckard-dir <dir>` | 端末情報ディレクトリ（既定の探索先は `/usr/share/deckard/`、Flatpak 内では `/run/host/usr/share/deckard/`） |
 | `--steam-logs <dir>` | Steam のログディレクトリ |
 
 | サブコマンド | 内容 |
@@ -116,7 +132,7 @@ poyo-frame-utils diagnose [--json]
 
 | 項目 | 優先順位 |
 |---|---|
-| 言語 | `--lang` > `config.toml` の `[ui] lang` > OS のロケール > ``--lang ja|en` |
+| 言語 | `--lang` > `config.toml` の `[ui] lang` > OS のロケール > `en` |
 | テーマ | `--theme` > `config.toml` の `[ui] theme` > `dark` |
 
 ### `config.toml` の場所と例

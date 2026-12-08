@@ -119,7 +119,12 @@ impl<'a> Btn<'a> {
         };
         let painter = ui.painter();
         painter.rect_filled(rect, RADIUS, fill);
-        painter.rect_stroke(rect, RADIUS, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            RADIUS,
+            Stroke::new(1.0_f32, stroke),
+            StrokeKind::Inside,
+        );
         if response.has_focus() {
             focus_ring(ui, rect, p);
         }
@@ -145,7 +150,7 @@ pub fn focus_ring(ui: &Ui, rect: Rect, p: &ThemePalette) {
     ui.painter().rect_stroke(
         rect.expand(2.0),
         RADIUS + 2,
-        Stroke::new(2.0, p.accent),
+        Stroke::new(2.0_f32, p.accent),
         StrokeKind::Outside,
     );
 }
@@ -181,14 +186,14 @@ pub fn toggle(ui: &mut Ui, p: &ThemePalette, value: &mut bool, text: &str) -> Re
     );
     if checked {
         painter.rect_filled(mark, 4, p.accent);
-        let stroke = Stroke::new(2.5, p.accent_text);
+        let stroke = Stroke::new(2.5_f32, p.accent_text);
         let a = mark.left_top() + egui::vec2(5.5, 11.5);
         let b = mark.left_top() + egui::vec2(9.5, 15.5);
         let c = mark.left_top() + egui::vec2(16.5, 7.0);
         painter.line_segment([a, b], stroke);
         painter.line_segment([b, c], stroke);
     } else {
-        painter.rect_stroke(mark, 4, Stroke::new(1.5, p.muted), StrokeKind::Inside);
+        painter.rect_stroke(mark, 4, Stroke::new(1.5_f32, p.muted), StrokeKind::Inside);
     }
     let pos = egui::pos2(mark.right() + 12.0, rect.center().y - galley.size().y / 2.0);
     painter.galley(pos, galley, p.body);
@@ -259,7 +264,7 @@ pub fn segmented(
             painter.vline(
                 rect.left(),
                 (rect.top() + 1.0)..=(rect.bottom() - 1.0),
-                Stroke::new(1.0, p.border_strong),
+                Stroke::new(1.0_f32, p.border_strong),
             );
         }
         let color = if active || response.hovered() {
@@ -276,7 +281,7 @@ pub fn segmented(
     ui.painter().rect_stroke(
         outer,
         RADIUS,
-        Stroke::new(1.0, p.border_strong),
+        Stroke::new(1.0_f32, p.border_strong),
         StrokeKind::Inside,
     );
     picked
@@ -310,11 +315,11 @@ pub fn text_field(
             .desired_width(inner.width()),
     );
     let stroke = if response.has_focus() {
-        Stroke::new(2.0, p.accent)
+        Stroke::new(2.0_f32, p.accent)
     } else if response.hovered() {
-        Stroke::new(1.0, p.muted)
+        Stroke::new(1.0_f32, p.muted)
     } else {
-        Stroke::new(1.0, p.border_strong)
+        Stroke::new(1.0_f32, p.border_strong)
     };
     ui.painter()
         .rect_stroke(rect, RADIUS, stroke, StrokeKind::Inside);
@@ -325,8 +330,11 @@ pub fn text_field(
 pub fn hairline(ui: &mut Ui, p: &ThemePalette) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());
-    ui.painter()
-        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0_f32, p.border),
+    );
 }
 
 /// 指定した幅に収まらない文字列を末尾で省略して 1 行に並べる。
@@ -359,7 +367,7 @@ pub fn stripe_block(ui: &mut Ui, p: &ThemePalette, stripe: Color32, label: &str,
     ui.painter().vline(
         response.rect.left() + 1.0,
         response.rect.y_range(),
-        Stroke::new(2.0, stripe),
+        Stroke::new(2.0_f32, stripe),
     );
 }
 
@@ -604,14 +612,14 @@ pub fn paint_help_card(
         rect,
         CornerRadius::same(6),
         p.elevated,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
         StrokeKind::Inside,
     );
     if let Some(divider_y) = divider {
         painter.hline(
             (left + 16.0)..=(rect.right() - 16.0),
             top + divider_y,
-            Stroke::new(1.0, p.border),
+            Stroke::new(1.0_f32, p.border),
         );
     }
     for (stripe_top, stripe_bottom, color) in stripes {
@@ -765,7 +773,7 @@ pub fn table_row(
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
     );
     ui.ctx()
         .data_mut(|data| data.insert_temp(height_id, height));
@@ -792,7 +800,7 @@ pub fn section_label(ui: &mut Ui, p: &ThemePalette, label: &str) {
 pub fn code_box(ui: &mut Ui, p: &ThemePalette, id_salt: &str, body: &str, max_height: f32) {
     egui::Frame::new()
         .fill(p.panel)
-        .stroke(Stroke::new(1.0, p.border))
+        .stroke(Stroke::new(1.0_f32, p.border))
         .corner_radius(RADIUS)
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {

@@ -113,8 +113,11 @@ impl AppUi {
                     ui.add_space(8.0);
                     let width = ui.available_width();
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), Sense::hover());
-                    ui.painter()
-                        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.center().y,
+                        Stroke::new(1.0_f32, p.border),
+                    );
                 });
             });
     }
@@ -842,7 +845,7 @@ impl AppUi {
         let hint = self.text("preset_name").to_owned();
         widgets::text_field(ui, p, &mut self.preset_name, width, &hint, false);
         egui::Frame::new()
-            .stroke(Stroke::new(1.0, p.border))
+            .stroke(Stroke::new(1.0_f32, p.border))
             .corner_radius(RADIUS)
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
@@ -927,7 +930,7 @@ impl AppUi {
             let mut undo_all = false;
             egui::Frame::new()
                 .fill(p.panel)
-                .stroke(Stroke::new(1.0, p.border))
+                .stroke(Stroke::new(1.0_f32, p.border))
                 .corner_radius(RADIUS)
                 .inner_margin(egui::Margin::symmetric(16, 10))
                 .show(ui, |ui| {
@@ -1093,7 +1096,7 @@ fn brand(ui: &mut Ui, p: &ThemePalette, title: &str) {
     painter.hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
     );
 }
 
@@ -1148,7 +1151,7 @@ fn nav_item(ui: &mut Ui, p: &ThemePalette, label: &str, active: bool) -> egui::R
         painter.rect_stroke(
             rect.shrink(2.0),
             0,
-            Stroke::new(2.0, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -1227,7 +1230,7 @@ fn info_row(ui: &mut Ui, p: &ThemePalette, name: &str, value: &str) {
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
     );
 }
 
@@ -1271,7 +1274,7 @@ fn list_row(
     ui.painter().hline(
         row.x_range(),
         row.bottom() - 0.5,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
     );
 }
 
@@ -1297,7 +1300,7 @@ fn form_row(ui: &mut Ui, p: &ThemePalette, label: &str, control: impl FnOnce(&mu
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0, p.border),
+        Stroke::new(1.0_f32, p.border),
     );
 }
 

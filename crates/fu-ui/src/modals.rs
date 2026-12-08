@@ -28,7 +28,7 @@ fn modal<R>(
         .frame(
             egui::Frame::new()
                 .fill(p.elevated)
-                .stroke(Stroke::new(1.0, p.border_strong))
+                .stroke(Stroke::new(1.0_f32, p.border_strong))
                 .corner_radius(6)
                 .shadow(ctx.style().visuals.window_shadow)
                 .inner_margin(egui::Margin::same(MODAL_PAD)),
@@ -155,7 +155,7 @@ fn countdown(ui: &mut Ui, p: &ThemePalette, deadline: Instant, seconds_label: &s
         painter.vline(
             x.clamp(rect.left() + 0.5, rect.right() - 0.5),
             (track.bottom() + 4.0)..=(track.bottom() + 4.0 + length),
-            Stroke::new(1.0, p.border_strong),
+            Stroke::new(1.0_f32, p.border_strong),
         );
     }
 }

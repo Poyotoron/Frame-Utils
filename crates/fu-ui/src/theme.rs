@@ -118,7 +118,7 @@ impl ThemePalette {
         let radius = CornerRadius::same(RADIUS);
         visuals.panel_fill = self.background;
         visuals.window_fill = self.elevated;
-        visuals.window_stroke = Stroke::new(1.0, self.border);
+        visuals.window_stroke = Stroke::new(1.0_f32, self.border);
         visuals.window_corner_radius = CornerRadius::same(6);
         visuals.menu_corner_radius = CornerRadius::same(6);
         let shadow = Shadow {
@@ -141,9 +141,9 @@ impl ThemePalette {
         visuals.warn_fg_color = self.warning;
         visuals.error_fg_color = self.error;
         visuals.hyperlink_color = self.crimson_tint;
-        visuals.text_cursor.stroke = Stroke::new(2.0, self.body);
+        visuals.text_cursor.stroke = Stroke::new(2.0_f32, self.body);
         visuals.selection.bg_fill = self.accent;
-        visuals.selection.stroke = Stroke::new(1.0, self.accent_text);
+        visuals.selection.stroke = Stroke::new(1.0_f32, self.accent_text);
         let widgets = &mut visuals.widgets;
         // weak_bg_fill はボタンなどの面、bg_fill はスクロールバーのつまみに使われる。
         // つまみは溝との差を、文字は面との差をそれぞれ確保するため、2 つを分けて指定する。
@@ -186,8 +186,8 @@ impl ThemePalette {
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = weak_fill;
-            state.bg_stroke = Stroke::new(1.0, stroke);
-            state.fg_stroke = Stroke::new(1.0, text);
+            state.bg_stroke = Stroke::new(1.0_f32, stroke);
+            state.fg_stroke = Stroke::new(1.0_f32, text);
             state.corner_radius = radius;
             state.expansion = 0.0;
         }

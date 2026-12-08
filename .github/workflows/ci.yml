@@ -41,11 +41,12 @@ jobs:
           for file in "${files[@]}"; do
             test -f "$file" || { echo "Missing release file: $file" >&2; exit 1; }
           done
-          tar -czf "$artifact" "${files[@]}"
-          for file in "${files[@]}"; do
-            tar -tzf "$artifact" | grep -Fxq "$file" || { echo "Missing archive entry: $file" >&2; exit 1; }
+          tar -czf "$artifact" -C target/release poyo-frame-utils -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md README.md README.ja.md docs/building-openvr-api-aarch64.md docs/device-verification.md
+          entries=$(tar -tzf "$artifact")
+          for entry in poyo-frame-utils LICENSE THIRD_PARTY_NOTICES.md README.md README.ja.md docs/building-openvr-api-aarch64.md docs/device-verification.md; do
+            grep -Fxq "$entry" <<<"$entries" || { echo "Missing archive entry: $entry" >&2; exit 1; }
           done
-          if tar -tzf "$artifact" | grep -qi 'openvr_api'; then exit 1; fi
+          if grep -qi 'openvr_api' <<<"$entries"; then exit 1; fi
           max_glibc=$(objdump -T target/release/poyo-frame-utils | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
           printf '%s\n2.35\n' "$max_glibc" | sort -VC || exit 1
       - name: Install Flatpak runtime and SDK

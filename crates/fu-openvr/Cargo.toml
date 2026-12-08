@@ -1,0 +1,15 @@
+[package]
+name = "fu-openvr"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+fu-core = { path = "../fu-core" }
+libloading.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "fu-system"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flate2.workspace = true
+fu-core = { path = "../fu-core" }
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

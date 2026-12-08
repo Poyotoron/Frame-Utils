@@ -1,0 +1,72 @@
+site_name: "Poyo's Frame Utils"
+site_url: https://ghp.maaaaa.net/Frame-Utils/
+repo_url: https://github.com/Poyotoron/Frame-Utils
+docs_dir: docs
+site_dir: site
+
+# リポジトリ向けの補助ファイルはサイトに含めない
+exclude_docs: |
+  README.md
+  requirements.txt
+  overrides/
+
+theme:
+  name: material
+  language: ja
+  custom_dir: docs/overrides
+  favicon: https://www.maaaaa.net/favicon.png
+  features:
+    - navigation.sections
+    - navigation.expand
+    - toc.follow
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: ダークテーマに切り替える
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: ライトテーマに切り替える
+
+plugins:
+  - search:
+      lang: ja
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  package_version: !ENV [PACKAGE_VERSION, dev]
+
+nav:
+  - はじめに: index.md
+  - インストールと起動: install.md
+  - 画面と設定:
+      - SteamVR 設定: steamvr-settings.md
+      - アプリ別設定: per-app-settings.md
+      - SteamOS とハードウェア: hardware-settings.md
+      - 動作情報・システム情報・ログ: telemetry-and-logs.md
+      - プリセットとバックアップ: presets-and-backups.md
+      - アプリ設定とテーマ: app-settings.md
+  - 困ったときは: troubleshooting.md
+  - 開発者向け:
+      - OpenVR ライブラリのビルドと配置: building-openvr-api-aarch64.md
+      - Steam Frame 実機での検証: device-verification.md

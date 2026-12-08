@@ -1,0 +1,55 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libgl1-mesa-dev
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
+
+  release:
+    needs: check
+    # プルリクエストでも配布物の作成と中身の確認だけを行い、アップロードはタグの push に限る。
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libgl1-mesa-dev
+      - run: cargo build --locked --release -p poyo-frame-utils
+      - name: Create and inspect archive
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "poyo-frame-utils"))')
+          artifact="poyo-frame-utils-${version}-aarch64-linux-gnu.tar.gz"
+          files=(target/release/poyo-frame-utils LICENSE THIRD_PARTY_NOTICES.md README.md README.ja.md docs/building-openvr-api-aarch64.md docs/device-verification.md)
+          for file in "${files[@]}"; do
+            test -f "$file" || { echo "Missing release file: $file" >&2; exit 1; }
+          done
+          tar -czf "$artifact" "${files[@]}"
+          for file in "${files[@]}"; do
+            tar -tzf "$artifact" | grep -Fxq "$file" || { echo "Missing archive entry: $file" >&2; exit 1; }
+          done
+          if tar -tzf "$artifact" | grep -qi 'openvr_api'; then exit 1; fi
+          max_glibc=$(objdump -T target/release/poyo-frame-utils | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
+          printf '%s\n2.35\n' "$max_glibc" | sort -VC || exit 1
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          name: poyo-frame-utils-aarch64-linux-gnu
+          path: poyo-frame-utils-*-aarch64-linux-gnu.tar.gz

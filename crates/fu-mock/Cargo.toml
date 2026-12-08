@@ -1,0 +1,17 @@
+[package]
+name = "fu-mock"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+fu-core = { path = "../fu-core" }
+fu-system = { path = "../fu-system" }
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,16 @@
+{
+  "steamvr": {
+    "motionSmoothing": false,
+    "supersampleScale": 1.0,
+    "analogGain": 1.0,
+    "unknownUserSetting": true
+  },
+  "steam.app.100001": {
+    "preferredRefreshRate": 120.00000762939453,
+    "resolutionOverride": 2200,
+    "worldScale": 1.0
+  },
+  "driver_cv": {
+    "experimentalFlag": false
+  }
+}

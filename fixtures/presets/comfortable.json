@@ -1,0 +1,10 @@
+{
+  "name": "Comfortable",
+  "entries": [
+    {
+      "target": "SteamVR",
+      "key": { "section": "steamvr", "key": "motionSmoothing" },
+      "value": true
+    }
+  ]
+}

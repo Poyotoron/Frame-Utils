@@ -1,0 +1,16 @@
+[package]
+name = "fu-ui"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+egui.workspace = true
+fu-core = { path = "../fu-core" }
+fu-system = { path = "../fu-system" }
+tracing.workspace = true
+
+[dev-dependencies]
+fu-mock = { path = "../fu-mock" }
+tempfile.workspace = true

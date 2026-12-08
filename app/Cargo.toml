@@ -1,0 +1,28 @@
+[package]
+name = "poyo-frame-utils"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_glow.workspace = true
+fu-core = { path = "../crates/fu-core" }
+fu-mock = { path = "../crates/fu-mock" }
+fu-openvr = { path = "../crates/fu-openvr" }
+fu-system = { path = "../crates/fu-system" }
+fu-ui = { path = "../crates/fu-ui" }
+glow.workspace = true
+glutin.workspace = true
+glutin-winit.workspace = true
+raw-window-handle.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

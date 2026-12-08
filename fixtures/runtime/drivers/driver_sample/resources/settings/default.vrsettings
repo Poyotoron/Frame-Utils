@@ -1,0 +1,6 @@
+{
+  "driver_sample": {
+    "enabled": true,
+    "sampleName": "https://example.invalid/*"
+  }
+}

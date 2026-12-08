@@ -1,0 +1,4 @@
+{
+  "steamvr": {"motionSmoothing": true},
+  "driver_cv": {"sampleLevel": 3}
+}

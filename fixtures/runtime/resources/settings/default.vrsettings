@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "jsonid": "synthetic",
+  "!!__WARNING__": {"ignored": true},
+  // SteamVR の合成既定値
+  "steamvr": {
+    "motionSmoothing": false,
+    "supersampleScale": 1.0,
+    "analogGain": 1.0,
+    "allowSupersampleFiltering": true,
+    "enableHomeApp": true,
+    "maxRecommendedResolution": 4096,
+    "preferredRefreshRate": 90,
+  }
+}

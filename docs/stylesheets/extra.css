@@ -1,0 +1,64 @@
+/* アプリと同じクリムゾン #dc143c を基調にする */
+
+/* ライトテーマ */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #dc143c;
+  --md-primary-fg-color--light: #e8475f;
+  --md-primary-fg-color--dark: #a50f2d;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+  --md-accent-fg-color: #b0102f;
+  --md-accent-fg-color--transparent: rgba(220, 20, 60, 0.1);
+  --md-accent-bg-color: #ffffff;
+  /* 白地の本文リンクは濃いめのクリムゾンで 4.5:1 以上を確保する */
+  --md-typeset-a-color: #b0102f;
+}
+
+/* ダークテーマ */
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #dc143c;
+  --md-primary-fg-color--light: #ff7e9a;
+  --md-primary-fg-color--dark: #a50f2d;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+  --md-accent-fg-color: #ff7e9a;
+  --md-accent-fg-color--transparent: rgba(255, 126, 154, 0.1);
+  --md-accent-bg-color: #15151b;
+  /* 暗い背景上の文字には明るいクリムゾンを使う */
+  --md-typeset-a-color: #ff7e9a;
+}
+
+/* 見出しにブランド色を付ける */
+.md-typeset h1,
+.md-typeset h2 {
+  color: var(--md-typeset-a-color);
+}
+
+/*
+ * note はブランド色に合わせる。
+ * warning と danger は既定の色のまま残し、主要色の赤系と紛れないようにする。
+ */
+.md-typeset .admonition.note,
+.md-typeset details.note {
+  border-color: #dc143c;
+}
+
+.md-typeset .note > .admonition-title,
+.md-typeset .note > summary {
+  background-color: rgba(220, 20, 60, 0.1);
+}
+
+.md-typeset .note > .admonition-title::before,
+.md-typeset .note > summary::before {
+  background-color: #dc143c;
+}
+
+/* スクリーンショット */
+.md-typeset img.shot {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.8em 0;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 4px;
+}

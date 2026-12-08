@@ -1,0 +1,52 @@
+<node>
+  <interface name="com.steampowered.SteamOSManager1.GpuPerformanceLevel1">
+    <property name="GpuPerformanceLevel" type="s" access="readwrite"/>
+    <property name="AvailableGpuPerformanceLevels" type="as" access="read"/>
+    <property name="ManualGpuClock" type="u" access="readwrite"/>
+    <property name="ManualGpuClockMin" type="u" access="read"/>
+    <property name="ManualGpuClockMax" type="u" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.PerformanceProfile1">
+    <property name="PerformanceProfile" type="s" access="readwrite"/>
+    <property name="AvailablePerformanceProfiles" type="as" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.CpuBoost1">
+    <property name="CpuBoostState" type="b" access="readwrite"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.CpuScaling1">
+    <property name="CpuScalingGovernor" type="s" access="readwrite"/>
+    <property name="AvailableCpuScalingGovernors" type="as" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.CpuScheduler1">
+    <property name="CpuScheduler" type="s" access="readwrite"/>
+    <property name="AvailableCpuSchedulers" type="as" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.TdpLimit1">
+    <property name="TdpLimit" type="u" access="readwrite"/>
+    <property name="TdpLimitMin" type="u" access="read"/>
+    <property name="TdpLimitMax" type="u" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.FanControl1">
+    <property name="FanControlState" type="u" access="readwrite"/>
+    <property name="AvailableFanControlStates" type="au" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.BatteryChargeLimit1">
+    <property name="MaxChargeLevel" type="u" access="readwrite"/>
+    <property name="SuggestedMinimumLimit" type="u" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.WifiPowerManagement1">
+    <property name="WifiPowerManagementState" type="u" access="readwrite"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.WifiBackend1">
+    <property name="Backend" type="s" access="readwrite"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.Manager2">
+    <property name="DeviceModel" type="s" access="read"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.FactoryReset1">
+    <method name="FactoryReset"/>
+  </interface>
+  <interface name="com.steampowered.SteamOSManager1.Unknown1">
+    <property name="Value" type="s" access="readwrite"/>
+  </interface>
+</node>

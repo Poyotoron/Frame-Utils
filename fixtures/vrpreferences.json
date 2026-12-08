@@ -1,0 +1,9 @@
+{
+  "steam_frame": {
+    "preferResolution": 2048,
+    "preferMinRefreshRate": 72
+  },
+  "other_hmd": {
+    "preferResolution": 1920
+  }
+}
